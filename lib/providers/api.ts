@@ -105,6 +105,7 @@ declare module 'axios' {
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || '/api',
   timeout: 15000, // 15s timeout to allow headroom for remote cloud database latency
+  withCredentials: true, // Transmit secure HttpOnly cookies on cross-origin API calls
 });
 
 // Request Interceptor: Attach the current token from useAuth store to every request

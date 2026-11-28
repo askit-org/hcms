@@ -82,12 +82,12 @@ export const keys = {
 
 export function usePatients(params?: PatientListParams, options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.patients(), 'list', params],
     queryFn: () => provider.listPatients(params),
-    enabled: isAuthenticated && !!token && hasPermission('PATIENTS', 'canRead') && (options.enabled ?? true),
+    enabled: isAuthenticated && hasPermission('PATIENTS', 'canRead') && (options.enabled ?? true),
     // Keep the current page visible while the next page / search result loads
     placeholderData: keepPreviousData,
   });
@@ -95,12 +95,12 @@ export function usePatients(params?: PatientListParams, options: { enabled?: boo
 
 export function usePatient(id: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.patient(id),
     queryFn: () => provider.getPatient(id),
-    enabled: isAuthenticated && !!token && !!id && hasPermission('PATIENTS', 'canRead'),
+    enabled: isAuthenticated && !!id && hasPermission('PATIENTS', 'canRead'),
   });
 }
 
@@ -153,12 +153,12 @@ export function usePatientMutations() {
 
 export function useDeletedPatients(page: number, limit: number, enabled: boolean) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.patients(), 'deleted', { page, limit }],
     queryFn: () => provider.listDeletedPatients({ page, limit }),
-    enabled: enabled && isAuthenticated && !!token && (isSuperAdmin || hasPermission('PATIENTS', 'canDelete')),
+    enabled: enabled && isAuthenticated && (isSuperAdmin || hasPermission('PATIENTS', 'canDelete')),
     placeholderData: keepPreviousData,
   });
 }
@@ -167,32 +167,32 @@ export function useDeletedPatients(page: number, limit: number, enabled: boolean
 
 export function usePatientVisits(patientId: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.patientVisits(patientId),
     queryFn: () => provider.getPatientVisits(patientId),
-    enabled: isAuthenticated && !!token && !!patientId && hasPermission('VISITS', 'canRead'),
+    enabled: isAuthenticated && !!patientId && hasPermission('VISITS', 'canRead'),
   });
 }
 
 export function useVisit(id: string | number) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.visit(id),
     queryFn: () => provider.getVisit(id),
-    enabled: isAuthenticated && !!token && !!id && hasPermission('VISITS', 'canRead'),
+    enabled: isAuthenticated && !!id && hasPermission('VISITS', 'canRead'),
   });
 }
 
 export function useFollowUps(options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   const canReadFollowups = hasPermission('FOLLOWUPS', 'canRead');
-  const isEnabled = isAuthenticated && !!token && canReadFollowups && (options.enabled ?? true);
+  const isEnabled = isAuthenticated && canReadFollowups && (options.enabled ?? true);
   
   const today = useQuery({
     queryKey: [...keys.followups(), 'today'],
@@ -278,31 +278,31 @@ export function useVisitMutations() {
 
 export function useBillForVisit(visitId: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.billForVisit(visitId || ''),
     queryFn: () => provider.getBillForVisit(visitId!),
-    enabled: isAuthenticated && !!token && !!visitId,
+    enabled: isAuthenticated && !!visitId,
   });
 }
 
 export function useBill(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.bill(id || ''),
     queryFn: () => provider.getBillById(id!),
-    enabled: isAuthenticated && !!token && !!id,
+    enabled: isAuthenticated && !!id,
   });
 }
 
 export function usePendingDues() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.pendingDues(),
     queryFn: () => provider.getPendingDues(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
   });
 }
 
@@ -363,25 +363,25 @@ export function useBillingMutations() {
 
 export function useDashboardStats() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
   return useQuery({
     queryKey: keys.dashboard(),
     queryFn: () => provider.getDashboardStats(),
-    enabled: isAuthenticated && !!token && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
   });
 }
 
 // ── Reports ────────────────────────────────────────────────────
 export function useReports(startDate: string, endDate: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.visits(), 'reports', { startDate, endDate }],
     // endDate is inclusive: extend it to the end of that (UTC) day, matching the page's date-part filter
     queryFn: () => provider.listVisits({ startDate, endDate: `${endDate}T23:59:59.999Z` }),
-    enabled: isAuthenticated && !!token && !!startDate && !!endDate && (isSuperAdmin || hasPermission('REPORTS', 'canRead')),
+    enabled: isAuthenticated && !!startDate && !!endDate && (isSuperAdmin || hasPermission('REPORTS', 'canRead')),
   });
 }
 
@@ -389,12 +389,12 @@ export function useReports(startDate: string, endDate: string) {
 
 export function useMedicines(params?: MedicineListParams) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.medicines(), params],
     queryFn: () => provider.listMedicines(params),
-    enabled: isAuthenticated && !!token && (isSuperAdmin || hasPermission('MEDICINES', 'canRead')),
+    enabled: isAuthenticated && (isSuperAdmin || hasPermission('MEDICINES', 'canRead')),
   });
 }
 
@@ -428,12 +428,12 @@ export function useMedicineMutations() {
 
 export function useTemplates() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.templates(),
     queryFn: () => provider.listTemplates(),
-    enabled: isAuthenticated && !!token && hasPermission('TEMPLATES', 'canRead'),
+    enabled: isAuthenticated && hasPermission('TEMPLATES', 'canRead'),
   });
 }
 
@@ -464,11 +464,11 @@ export function useTemplateMutations() {
 
 export function useAppOptions(type?: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: [...keys.options(), type],
     queryFn: () => provider.listOptions(type),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
   });
 }
 
@@ -493,11 +493,11 @@ export function useAppOptionMutations() {
 
 export function useSettings(options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.settings(),
     queryFn: () => provider.getSettings(),
-    enabled: isAuthenticated && !!token && (options.enabled ?? true),
+    enabled: isAuthenticated && (options.enabled ?? true),
   });
 }
 
@@ -566,7 +566,7 @@ export function useAuthMutations() {
 
 export function useSubscription() {
   const provider = useProviderStore(s => s.provider);
-  const { updateSubscription, isAuthenticated, token } = useAuth();
+  const { updateSubscription, isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
   return useQuery({
     queryKey: keys.subscription(),
@@ -577,7 +577,7 @@ export function useSubscription() {
       }
       return sub;
     },
-    enabled: isAuthenticated && !!token && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
     staleTime: 1000 * 60 * 5, // 5 minutes cache
     refetchOnWindowFocus: false,
   });
@@ -617,13 +617,13 @@ export function useSubscriptionMutations() {
 
 export function useOrganizationInfo() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
 
   return useQuery({
     queryKey: keys.organization(),
     queryFn: () => provider.getOrganizationInfo(),
-    enabled: (isAuthenticated || !!token) && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
     staleTime: 1000 * 60 * 2, // 2 mins cache
   });
 }
@@ -659,12 +659,12 @@ export function useStaffMutations() {
 
 export function useRoles() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
 
   return useQuery({
     queryKey: keys.roles(),
     queryFn: () => provider.listRoles(),
-    enabled: isAuthenticated || !!token,
+    enabled: isAuthenticated,
     staleTime: 1000 * 60 * 5, // 5 mins cache
   });
 }
@@ -696,11 +696,11 @@ export function useRoleMutations() {
 
 export function useQueue() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.queue(),
     queryFn: () => provider.getQueue(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchInterval: 8000,
@@ -787,8 +787,8 @@ export const platformKeys = {
 };
 
 function usePlatformEnabled() {
-  const { isAuthenticated, token, user } = useAuth();
-  return isAuthenticated && !!token && user?.platformRole === 'AMAN';
+  const { isAuthenticated, user } = useAuth();
+  return isAuthenticated && user?.platformRole === 'AMAN';
 }
 
 export function usePlatformStats() {
@@ -944,11 +944,11 @@ export function usePlatformAnnouncements() {
 
 export function useActiveAnnouncements() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.activeAnnouncements(),
     queryFn: () => provider.getActiveAnnouncements(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
     staleTime: 1000 * 60 * 10,
     refetchOnWindowFocus: false,
   });
@@ -1081,21 +1081,21 @@ export function usePlatformMutations() {
 
 export function useIpdAdmissions(params?: { status?: string; patientId?: string; search?: string }) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: ['hcms', 'ipd', params],
     queryFn: () => provider.listIpdAdmissions(params),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
   });
 }
 
 export function useIpdAdmission(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: ['hcms', 'ipd', 'detail', id],
     queryFn: () => provider.getIpdAdmission(id!),
-    enabled: isAuthenticated && !!token && !!id,
+    enabled: isAuthenticated && !!id,
   });
 }
 

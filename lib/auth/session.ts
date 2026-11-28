@@ -111,6 +111,14 @@ export async function logout(reason: LogoutReason = 'manual'): Promise<void> {
     // ignore
   }
 
+  // Clear server-side HttpOnly cookie
+  try {
+    const { api } = await import('@/lib/providers/api');
+    await api.post('/auth/logout', {}, { skipAuthLogout: true });
+  } catch {
+    // ignore if network down or cookie already invalid
+  }
+
   try {
     useAuth.getState().logout();
     useAuth.persist.clearStorage();

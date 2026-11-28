@@ -26,14 +26,17 @@ import { getQueryClient } from "@/lib/queryClient";
 async function fetchCurrentMeProfile(): Promise<{ user?: AuthUser; subscription?: UserSubscription } | null> {
   try {
     const token = useAuth.getState().token;
-    if (!token) return null;
     const baseUrl = process.env.NEXT_PUBLIC_API_URL || "/api";
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
     const res = await fetch(`${baseUrl}/auth/me`, {
       method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
+      credentials: "include",
+      headers,
     });
     if (!res.ok) return null;
     const data = await res.json();
