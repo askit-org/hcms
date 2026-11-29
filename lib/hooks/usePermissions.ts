@@ -23,6 +23,7 @@ const ROUTE_MODEL_MAP: Record<string, AppModel> = {
   '/reports': 'REPORTS',
   '/settings': 'SETTINGS',
   '/staff': 'STAFF',
+  '/ipd': 'IPD',
 };
 
 export function usePermissions() {
@@ -57,6 +58,9 @@ export function usePermissions() {
       }
       if (model === 'VISITS' || model === 'FOLLOWUPS') {
         return action === 'canRead';
+      }
+      if (model === 'BILLING') {
+        return action !== 'canDelete';
       }
       // Check any explicit permission granted to this role in user.permissions
       const perm = userPermissions.find((p) => p.model === model);

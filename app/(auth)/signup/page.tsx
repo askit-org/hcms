@@ -267,6 +267,10 @@ export default function SignupPage() {
           Log in
         </Link>
       </div>
+      <div style={{ textAlign: 'center', marginTop: '12px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+        By creating an account you agree to how we process data, described in our{' '}
+        <Link href="/privacy" style={{ color: 'var(--accent)', textDecoration: 'none' }}>Privacy notice</Link>.
+      </div>
     </motion.div>
   );
 }

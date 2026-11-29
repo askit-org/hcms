@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Activity, LogIn, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { Activity, LogIn, Eye, EyeOff, AlertCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { usePermissions, isPlatformAdminUser, ADMIN_HOME_ROUTE } from '@/lib/hooks/usePermissions';
 import { useAuthMutations } from '@/lib/hooks/useQueries';
@@ -22,7 +22,10 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const router = useRouter();
   const { isAuthenticated } = useAuth();
-  const { authLogin } = useAuthMutations();
+  const { authLogin, authVerifyMfa } = useAuthMutations();
+  // Two-factor step: set when the password was accepted but an authenticator code is required
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
 
   const { getFirstAllowedRoute } = usePermissions();
 
@@ -75,17 +78,46 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      await authLogin.mutateAsync({ email, password });
-      toast('Login successful! Welcome back.', 'success');
-      // Read the freshly stored user: the platform operator (AMAN) goes to the admin console
-      if (isPlatformAdminUser(useAuth.getState().user)) {
-        router.replace(ADMIN_HOME_ROUTE);
+      const result = await authLogin.mutateAsync({ email, password });
+      if (result?.mfaRequired && result.mfaToken) {
+        setMfaToken(result.mfaToken);
+        setMfaCode('');
         return;
       }
-      const allowedRoute = getFirstAllowedRoute();
-      router.push(allowedRoute);
+      goToApp();
     } catch (err: any) {
       toast(getErrorMessage(err, 'Login failed. Please check credentials.'), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const goToApp = () => {
+    toast('Login successful! Welcome back.', 'success');
+    // Read the freshly stored user: the platform operator (AMAN) goes to the admin console
+    if (isPlatformAdminUser(useAuth.getState().user)) {
+      router.replace(ADMIN_HOME_ROUTE);
+      return;
+    }
+    const allowedRoute = getFirstAllowedRoute();
+    router.push(allowedRoute);
+  };
+
+  const handleMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaToken || mfaCode.trim().length < 6) return;
+    setLoading(true);
+    try {
+      await authVerifyMfa.mutateAsync({ mfaToken, code: mfaCode.trim() });
+      goToApp();
+    } catch (err) {
+      const message = getErrorMessage(err, 'Verification failed.');
+      toast(message, 'error');
+      // An expired challenge cannot be retried: go back to the password step
+      if (/expired|sign in again/i.test(message)) {
+        setMfaToken(null);
+        setPassword('');
+      }
     } finally {
       setLoading(false);
     }
@@ -118,6 +150,48 @@ export default function LoginPage() {
         <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>Enter your credentials to access the clinic</p>
       </div>
 
+      {mfaToken ? (
+        <form noValidate onSubmit={handleMfaSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ShieldCheck size={16} /> Two-factor verification
+            </label>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '0 0 10px 0' }}>
+              Enter the 6-digit code from your authenticator app, or one of your recovery codes.
+            </p>
+            <input
+              type="text"
+              inputMode="text"
+              autoComplete="one-time-code"
+              autoFocus
+              className="form-input"
+              placeholder="123456"
+              maxLength={16}
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              disabled={loading}
+              style={{ letterSpacing: '0.2em', textAlign: 'center', fontSize: '1.1rem' }}
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={loading || mfaCode.trim().length < 6}
+            style={{ width: '100%', padding: '12px', fontSize: '1rem', fontWeight: 600 }}
+          >
+            {loading ? 'Verifying...' : <><ShieldCheck size={18} /> Verify &amp; Sign In</>}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={loading}
+            onClick={() => { setMfaToken(null); setMfaCode(''); setPassword(''); }}
+            style={{ width: '100%' }}
+          >
+            Back to sign in
+          </button>
+        </form>
+      ) : (
       <form noValidate onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         <div className="form-group" style={{ marginBottom: 0 }}>
           <label className="form-label">Email Address</label>
@@ -193,12 +267,16 @@ export default function LoginPage() {
           {loading ? 'Authenticating...' : <><LogIn size={18} /> Sign In</>}
         </button>
       </form>
+      )}
 
       <div style={{ textAlign: 'center', marginTop: '24px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
         Don't have an account?{' '}
         <Link href="/signup" style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
           Sign up here
         </Link>
+      </div>
+      <div style={{ textAlign: 'center', marginTop: '12px', fontSize: '0.78rem' }}>
+        <Link href="/privacy" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>Privacy notice</Link>
       </div>
     </motion.div>
   );

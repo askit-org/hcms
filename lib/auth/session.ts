@@ -111,6 +111,14 @@ export async function logout(reason: LogoutReason = 'manual'): Promise<void> {
     // ignore
   }
 
+  // Clear server-side HttpOnly cookie
+  try {
+    const { api } = await import('@/lib/providers/api');
+    await api.post('/auth/logout', {}, { skipAuthLogout: true });
+  } catch {
+    // ignore if network down or cookie already invalid
+  }
+
   try {
     useAuth.getState().logout();
     useAuth.persist.clearStorage();
@@ -154,4 +162,55 @@ export function getTokenExpiry(token: string | null | undefined): number | null 
 export function isTokenExpired(token: string | null | undefined, now: number = Date.now()): boolean {
   const exp = getTokenExpiry(token);
   return exp !== null && now >= exp;
+}
+
+/**
+ * True when the browser holds a usable session. Sessions are carried by the HttpOnly cookie, so
+ * the in-memory token is optional (it is gone after a page reload); the persisted
+ * `sessionExpiresAt` and the server (401 → logout) are what decide.
+ */
+export function hasClientSession(state: {
+  isAuthenticated: boolean;
+  token: string | null;
+  sessionExpiresAt?: number | null;
+}, now: number = Date.now()): boolean {
+  if (!state.isAuthenticated) return false;
+  if (state.token) return !isTokenExpired(state.token, now);
+  return !state.sessionExpiresAt || now < state.sessionExpiresAt;
+}
+
+let cookieSessionChecked = false;
+
+/**
+ * Once per page load, confirms the cookie session with the server and refreshes the stored
+ * profile (role, permissions, subscription). A revoked or expired cookie answers 401, which the
+ * API client turns into a logout.
+ */
+export async function verifyCookieSession(): Promise<void> {
+  if (cookieSessionChecked || typeof window === 'undefined') return;
+  cookieSessionChecked = true;
+  try {
+    const { api } = await import('@/lib/providers/api');
+    const res = await api.get<{ user?: Record<string, unknown> }>('/auth/me');
+    const fresh = res.data?.user;
+    if (fresh) {
+      useAuth.setState((state) =>
+        state.user
+          ? {
+              ...state,
+              user: {
+                ...state.user,
+                ...(fresh as object),
+                // Support-session markers live only in the token, keep them.
+                isSupportSession: state.user.isSupportSession,
+                supportSessionBy: state.user.supportSessionBy,
+                supportReason: state.user.supportReason,
+              },
+            }
+          : state,
+      );
+    }
+  } catch {
+    // 401 is handled by the API client (logout); network errors keep the cached profile.
+  }
 }

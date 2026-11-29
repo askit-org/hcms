@@ -45,8 +45,16 @@ export function useSessionGuard(enabled: boolean) {
     };
 
     const check = () => {
-      const token = useAuth.getState().token;
-      if (!token || isTokenExpired(token)) {
+      const state = useAuth.getState();
+      if (!state.isAuthenticated) {
+        logout('expired');
+        return;
+      }
+      if (state.sessionExpiresAt && Date.now() >= state.sessionExpiresAt) {
+        logout('expired');
+        return;
+      }
+      if (state.token && isTokenExpired(state.token)) {
         logout('expired');
         return;
       }

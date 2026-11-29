@@ -31,14 +31,18 @@ export interface AuthUser {
   supportSessionBy?: { id: string; email: string; name: string } | null;
   supportReason?: string | null;
   isVerifiedDoctor?: boolean;
+  /** Two-factor (authenticator app) sign-in is enabled for this account. */
+  mfaEnabled?: boolean;
   verificationStatus?: string;
 }
 
 interface AuthState {
   user: AuthUser | null;
+  /** In-memory only fallback for operator/CLI sessions; NEVER persisted to localStorage */
   token: string | null;
   isAuthenticated: boolean;
-  login: (data: { user: AuthUser; token: string }) => void;
+  sessionExpiresAt: number | null;
+  login: (data: { user: AuthUser; token?: string }) => void;
   logout: () => void;
   updateSubscription: (sub: UserSubscription) => void;
 }
@@ -83,13 +87,15 @@ export const useAuth = create<AuthState>()(
       user: null,
       token: null,
       isAuthenticated: false,
+      sessionExpiresAt: null,
       login: (data) => {
         // Subscription state comes only from the backend — never fabricate one client-side.
         const user = { ...data.user };
-        set({ user, token: data.token, isAuthenticated: true });
+        const sessionExpiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+        set({ user, token: data.token || null, isAuthenticated: true, sessionExpiresAt });
       },
       logout: () => {
-        set({ user: null, token: null, isAuthenticated: false });
+        set({ user: null, token: null, isAuthenticated: false, sessionExpiresAt: null });
       },
       updateSubscription: (subscription) =>
         set((state) => {
@@ -104,6 +110,31 @@ export const useAuth = create<AuthState>()(
     }),
     {
       name: 'hcms-auth-storage',
+      // HIPAA Storage Minimization: Exclude sensitive tokens, passwords, and PII from localStorage.
+      partialize: (state) => ({
+        isAuthenticated: state.isAuthenticated,
+        sessionExpiresAt: state.sessionExpiresAt,
+        user: state.user
+          ? {
+              id: state.user.id,
+              doctorName: state.user.doctorName,
+              clinicName: state.user.clinicName,
+              degree: state.user.degree,
+              city: state.user.city,
+              role: state.user.role,
+              roleId: state.user.roleId,
+              roleCode: state.user.roleCode,
+              roleName: state.user.roleName,
+              permissions: state.user.permissions,
+              subscription: state.user.subscription,
+              platformRole: state.user.platformRole,
+              isSupportSession: state.user.isSupportSession,
+              supportSessionBy: state.user.supportSessionBy,
+              supportReason: state.user.supportReason,
+              mfaEnabled: state.user.mfaEnabled,
+            }
+          : null,
+      }),
     }
   )
 );

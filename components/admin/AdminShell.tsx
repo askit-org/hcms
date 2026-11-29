@@ -9,7 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { usePermissions, ADMIN_HOME_ROUTE } from '@/lib/hooks/usePermissions';
 import { useSessionGuard } from '@/lib/hooks/useSessionGuard';
-import { isTokenExpired, logout } from '@/lib/auth/session';
+import { hasClientSession, logout, verifyCookieSession } from '@/lib/auth/session';
 import { usePlatformLivePulse } from '@/lib/hooks/useQueries';
 import ThemeToggle from '@/components/ThemeToggle';
 import LoadingScreen from '@/components/LoadingScreen';
@@ -41,7 +41,12 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { data: pulse } = usePlatformLivePulse();
 
-  const hasValidSession = isAuthenticated && !!token && !isTokenExpired(token);
+  const sessionExpiresAt = useAuth((s) => s.sessionExpiresAt);
+  const hasValidSession = hasClientSession({ isAuthenticated, token, sessionExpiresAt });
+
+  useEffect(() => {
+    if (hasHydrated && isAuthenticated) void verifyCookieSession();
+  }, [hasHydrated, isAuthenticated]);
 
   // Token expiry, idle timeout and cross-tab logout apply here too
   useSessionGuard(hasHydrated && isAuthenticated);

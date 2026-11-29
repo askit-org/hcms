@@ -49,6 +49,9 @@ import type {
   PendingDuesResponse,
   IpdAdmission,
   CreateIpdAdmissionInput,
+  TransferIpdBedInput,
+  RecordIpdPaymentInput,
+  AddIpdChargeInput,
   AddIpdDayLogInput,
   DischargeIpdInput,
 } from '../providers/types';
@@ -82,12 +85,12 @@ export const keys = {
 
 export function usePatients(params?: PatientListParams, options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.patients(), 'list', params],
     queryFn: () => provider.listPatients(params),
-    enabled: isAuthenticated && !!token && hasPermission('PATIENTS', 'canRead') && (options.enabled ?? true),
+    enabled: isAuthenticated && hasPermission('PATIENTS', 'canRead') && (options.enabled ?? true),
     // Keep the current page visible while the next page / search result loads
     placeholderData: keepPreviousData,
   });
@@ -95,12 +98,12 @@ export function usePatients(params?: PatientListParams, options: { enabled?: boo
 
 export function usePatient(id: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.patient(id),
     queryFn: () => provider.getPatient(id),
-    enabled: isAuthenticated && !!token && !!id && hasPermission('PATIENTS', 'canRead'),
+    enabled: isAuthenticated && !!id && hasPermission('PATIENTS', 'canRead'),
   });
 }
 
@@ -153,12 +156,12 @@ export function usePatientMutations() {
 
 export function useDeletedPatients(page: number, limit: number, enabled: boolean) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.patients(), 'deleted', { page, limit }],
     queryFn: () => provider.listDeletedPatients({ page, limit }),
-    enabled: enabled && isAuthenticated && !!token && (isSuperAdmin || hasPermission('PATIENTS', 'canDelete')),
+    enabled: enabled && isAuthenticated && (isSuperAdmin || hasPermission('PATIENTS', 'canDelete')),
     placeholderData: keepPreviousData,
   });
 }
@@ -167,32 +170,32 @@ export function useDeletedPatients(page: number, limit: number, enabled: boolean
 
 export function usePatientVisits(patientId: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.patientVisits(patientId),
     queryFn: () => provider.getPatientVisits(patientId),
-    enabled: isAuthenticated && !!token && !!patientId && hasPermission('VISITS', 'canRead'),
+    enabled: isAuthenticated && !!patientId && hasPermission('VISITS', 'canRead'),
   });
 }
 
 export function useVisit(id: string | number) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.visit(id),
     queryFn: () => provider.getVisit(id),
-    enabled: isAuthenticated && !!token && !!id && hasPermission('VISITS', 'canRead'),
+    enabled: isAuthenticated && !!id && hasPermission('VISITS', 'canRead'),
   });
 }
 
 export function useFollowUps(options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   const canReadFollowups = hasPermission('FOLLOWUPS', 'canRead');
-  const isEnabled = isAuthenticated && !!token && canReadFollowups && (options.enabled ?? true);
+  const isEnabled = isAuthenticated && canReadFollowups && (options.enabled ?? true);
   
   const today = useQuery({
     queryKey: [...keys.followups(), 'today'],
@@ -278,31 +281,34 @@ export function useVisitMutations() {
 
 export function useBillForVisit(visitId: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.billForVisit(visitId || ''),
     queryFn: () => provider.getBillForVisit(visitId!),
-    enabled: isAuthenticated && !!token && !!visitId,
+    enabled: isAuthenticated && !!visitId && hasPermission('BILLING', 'canRead'),
   });
 }
 
 export function useBill(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.bill(id || ''),
     queryFn: () => provider.getBillById(id!),
-    enabled: isAuthenticated && !!token && !!id,
+    enabled: isAuthenticated && !!id && hasPermission('BILLING', 'canRead'),
   });
 }
 
 export function usePendingDues() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.pendingDues(),
     queryFn: () => provider.getPendingDues(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated && hasPermission('BILLING', 'canRead'),
   });
 }
 
@@ -363,25 +369,25 @@ export function useBillingMutations() {
 
 export function useDashboardStats() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
   return useQuery({
     queryKey: keys.dashboard(),
     queryFn: () => provider.getDashboardStats(),
-    enabled: isAuthenticated && !!token && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
   });
 }
 
 // ── Reports ────────────────────────────────────────────────────
 export function useReports(startDate: string, endDate: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.visits(), 'reports', { startDate, endDate }],
     // endDate is inclusive: extend it to the end of that (UTC) day, matching the page's date-part filter
     queryFn: () => provider.listVisits({ startDate, endDate: `${endDate}T23:59:59.999Z` }),
-    enabled: isAuthenticated && !!token && !!startDate && !!endDate && (isSuperAdmin || hasPermission('REPORTS', 'canRead')),
+    enabled: isAuthenticated && !!startDate && !!endDate && (isSuperAdmin || hasPermission('REPORTS', 'canRead')),
   });
 }
 
@@ -389,12 +395,12 @@ export function useReports(startDate: string, endDate: string) {
 
 export function useMedicines(params?: MedicineListParams) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin, hasPermission } = usePermissions();
   return useQuery({
     queryKey: [...keys.medicines(), params],
     queryFn: () => provider.listMedicines(params),
-    enabled: isAuthenticated && !!token && (isSuperAdmin || hasPermission('MEDICINES', 'canRead')),
+    enabled: isAuthenticated && (isSuperAdmin || hasPermission('MEDICINES', 'canRead')),
   });
 }
 
@@ -428,12 +434,12 @@ export function useMedicineMutations() {
 
 export function useTemplates() {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.templates(),
     queryFn: () => provider.listTemplates(),
-    enabled: isAuthenticated && !!token && hasPermission('TEMPLATES', 'canRead'),
+    enabled: isAuthenticated && hasPermission('TEMPLATES', 'canRead'),
   });
 }
 
@@ -464,11 +470,11 @@ export function useTemplateMutations() {
 
 export function useAppOptions(type?: string) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: [...keys.options(), type],
     queryFn: () => provider.listOptions(type),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
   });
 }
 
@@ -493,11 +499,11 @@ export function useAppOptionMutations() {
 
 export function useSettings(options: { enabled?: boolean } = {}) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.settings(),
     queryFn: () => provider.getSettings(),
-    enabled: isAuthenticated && !!token && (options.enabled ?? true),
+    enabled: isAuthenticated && (options.enabled ?? true),
   });
 }
 
@@ -523,6 +529,17 @@ export function useAuthMutations() {
     mutationFn: (input: AuthLoginInput) => provider.authLogin(input),
     onSuccess: (data) => {
       if (data.success && data.user && data.token) {
+        startFreshSession();
+        login({ user: data.user, token: data.token });
+      }
+    }
+  });
+
+  // Second sign-in step for accounts with two-factor authentication
+  const authVerifyMfa = useMutation({
+    mutationFn: (input: { mfaToken: string; code: string }) => provider.authVerifyMfa(input),
+    onSuccess: (data) => {
+      if (data.success && data.user) {
         startFreshSession();
         login({ user: data.user, token: data.token });
       }
@@ -559,14 +576,14 @@ export function useAuthMutations() {
     mutationFn: (input: ResetPasswordInput) => provider.resetPassword(input),
   });
 
-  return { authLogin, authSignup, updateUser, forgotPassword, resetPassword };
+  return { authLogin, authVerifyMfa, authSignup, updateUser, forgotPassword, resetPassword };
 }
 
 // ── Subscription ───────────────────────────────────────────────
 
 export function useSubscription() {
   const provider = useProviderStore(s => s.provider);
-  const { updateSubscription, isAuthenticated, token } = useAuth();
+  const { updateSubscription, isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
   return useQuery({
     queryKey: keys.subscription(),
@@ -577,7 +594,7 @@ export function useSubscription() {
       }
       return sub;
     },
-    enabled: isAuthenticated && !!token && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
     staleTime: 1000 * 60 * 5, // 5 minutes cache
     refetchOnWindowFocus: false,
   });
@@ -617,13 +634,13 @@ export function useSubscriptionMutations() {
 
 export function useOrganizationInfo() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { isSuperAdmin } = usePermissions();
 
   return useQuery({
     queryKey: keys.organization(),
     queryFn: () => provider.getOrganizationInfo(),
-    enabled: (isAuthenticated || !!token) && isSuperAdmin,
+    enabled: isAuthenticated && isSuperAdmin,
     staleTime: 1000 * 60 * 2, // 2 mins cache
   });
 }
@@ -659,12 +676,12 @@ export function useStaffMutations() {
 
 export function useRoles() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
 
   return useQuery({
     queryKey: keys.roles(),
     queryFn: () => provider.listRoles(),
-    enabled: isAuthenticated || !!token,
+    enabled: isAuthenticated,
     staleTime: 1000 * 60 * 5, // 5 mins cache
   });
 }
@@ -696,11 +713,11 @@ export function useRoleMutations() {
 
 export function useQueue() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.queue(),
     queryFn: () => provider.getQueue(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
     staleTime: 0,
     refetchOnMount: 'always',
     refetchInterval: 8000,
@@ -787,8 +804,8 @@ export const platformKeys = {
 };
 
 function usePlatformEnabled() {
-  const { isAuthenticated, token, user } = useAuth();
-  return isAuthenticated && !!token && user?.platformRole === 'AMAN';
+  const { isAuthenticated, user } = useAuth();
+  return isAuthenticated && user?.platformRole === 'AMAN';
 }
 
 export function usePlatformStats() {
@@ -944,11 +961,11 @@ export function usePlatformAnnouncements() {
 
 export function useActiveAnnouncements() {
   const provider = useProviderStore((s) => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: keys.activeAnnouncements(),
     queryFn: () => provider.getActiveAnnouncements(),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated,
     staleTime: 1000 * 60 * 10,
     refetchOnWindowFocus: false,
   });
@@ -1081,21 +1098,23 @@ export function usePlatformMutations() {
 
 export function useIpdAdmissions(params?: { status?: string; patientId?: string; search?: string }) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: ['hcms', 'ipd', params],
     queryFn: () => provider.listIpdAdmissions(params),
-    enabled: isAuthenticated && !!token,
+    enabled: isAuthenticated && hasPermission('IPD', 'canRead'),
   });
 }
 
 export function useIpdAdmission(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
-  const { isAuthenticated, token } = useAuth();
+  const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: ['hcms', 'ipd', 'detail', id],
     queryFn: () => provider.getIpdAdmission(id!),
-    enabled: isAuthenticated && !!token && !!id,
+    enabled: isAuthenticated && !!id && hasPermission('IPD', 'canRead'),
   });
 }
 
@@ -1103,91 +1122,67 @@ export function useIpdMutations() {
   const qc = useQueryClient();
   const provider = useProviderStore(s => s.provider);
 
+  /** Every IPD change can move totals shown on the census, dashboard, patient page and bills. */
+  const refresh = (id?: string, updated?: IpdAdmission) => {
+    if (id && updated) qc.setQueryData(['hcms', 'ipd', 'detail', id], updated);
+    qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
+    qc.invalidateQueries({ queryKey: keys.patients() });
+    qc.invalidateQueries({ queryKey: keys.visits() });
+    qc.invalidateQueries({ queryKey: keys.dashboard() });
+    qc.invalidateQueries({ queryKey: keys.bills() });
+  };
+
   const createAdmission = useMutation({
     mutationFn: (input: CreateIpdAdmissionInput) => provider.createIpdAdmission(input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated) => refresh(updated?.id, updated),
   });
-
   const addDayLog = useMutation({
     mutationFn: ({ id, input }: { id: string; input: AddIpdDayLogInput }) => provider.addIpdDayLog(id, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
-  const recordPayment = useMutation({
-    mutationFn: ({ id, amount }: { id: string; amount: number }) => provider.recordIpdPayment(id, amount),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
-  });
-
-  const discharge = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-      qc.invalidateQueries({ queryKey: keys.bills() });
-      qc.invalidateQueries({ queryKey: keys.pendingDues() });
-      qc.invalidateQueries({ queryKey: keys.visits() });
-    },
-  });
-
-  const deleteAdmission = useMutation({
-    mutationFn: (id: string) => provider.deleteIpdAdmission(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-      qc.invalidateQueries({ queryKey: keys.bills() });
-      qc.invalidateQueries({ queryKey: keys.pendingDues() });
-      qc.invalidateQueries({ queryKey: keys.visits() });
-    },
-  });
-
   const updateDayLog = useMutation({
     mutationFn: ({ id, dayNumber, input }: { id: string; dayNumber: number; input: AddIpdDayLogInput }) =>
       provider.updateIpdDayLog(id, dayNumber, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
   const deleteDayLog = useMutation({
     mutationFn: ({ id, dayNumber }: { id: string; dayNumber: number }) => provider.deleteIpdDayLog(id, dayNumber),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
   const transferBed = useMutation({
-    mutationFn: ({ id, bedOrRoom }: { id: string; bedOrRoom: string }) => provider.transferIpdBed(id, bedOrRoom),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    mutationFn: ({ id, input }: { id: string; input: TransferIpdBedInput }) => provider.transferIpdBed(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const recordPayment = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: RecordIpdPaymentInput }) => provider.recordIpdPayment(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const voidPayment = useMutation({
+    mutationFn: ({ id, paymentId, reason }: { id: string; paymentId: string; reason: string }) =>
+      provider.voidIpdPayment(id, paymentId, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const addCharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: AddIpdChargeInput }) => provider.addIpdCharge(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const voidCharge = useMutation({
+    mutationFn: ({ id, chargeId, reason }: { id: string; chargeId: string; reason: string }) =>
+      provider.voidIpdCharge(id, chargeId, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const applyDiscount = useMutation({
+    mutationFn: ({ id, amount, reason }: { id: string; amount: number; reason?: string }) =>
+      provider.applyIpdDiscount(id, amount, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const discharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const deleteAdmission = useMutation({
+    mutationFn: (id: string) => provider.deleteIpdAdmission(id),
+    onSuccess: () => refresh(),
   });
 
   return {
@@ -1197,6 +1192,10 @@ export function useIpdMutations() {
     deleteDayLog,
     transferBed,
     recordPayment,
+    voidPayment,
+    addCharge,
+    voidCharge,
+    applyDiscount,
     discharge,
     deleteAdmission,
   };

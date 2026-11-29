@@ -1,0 +1,959 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  Clock,
+  FileText,
+  Pill,
+  Plus,
+  Receipt,
+  Search,
+  Stethoscope,
+  Trash2,
+  User,
+} from 'lucide-react';
+import Drawer from './Drawer';
+import styles from './ipd.module.css';
+import DoseSelector, { DurationSelect } from '@/components/DoseSelector';
+import InstructionPicker from '@/components/InstructionPicker';
+import { parseDoseToWords } from '@/lib/medicationInstructions';
+import { dayLogForDate, inr, localDateKey, stayDayOf } from './format';
+import { getDayRounds } from '@/lib/utils/ipd';
+import {
+  useIpdMutations,
+  useMedicines,
+  useMedicineMutations,
+  useSettings,
+  useTemplates,
+} from '@/lib/hooks/useQueries';
+import { useAuth } from '@/lib/hooks/useAuth';
+import { toast } from '@/components/Toast';
+import { getErrorMessage } from '@/lib/utils/error';
+import type {
+  AddIpdDayLogInput,
+  IpdAdmission,
+  IpdDoctorRound,
+  IpdMedicationItem,
+  IpdProcedureItem,
+  IpdVitals,
+  PrescribedMedicine,
+} from '@/lib/providers/types';
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  admission: IpdAdmission;
+  /** Date (YYYY-MM-DD) preselected for the visit. */
+  dateKey: string;
+  /** Visit being edited; omitted when adding. */
+  round?: IpdDoctorRound | null;
+  onSaved?: (dateKey: string) => void;
+}
+
+const VITALS_FIELDS: Array<{ key: keyof IpdVitals; label: string; placeholder: string; unit: string }> = [
+  { key: 'bp', label: 'Blood Pressure', placeholder: '120/80', unit: 'mmHg' },
+  { key: 'pulse', label: 'Pulse Rate', placeholder: '72', unit: 'bpm' },
+  { key: 'temp', label: 'Temperature', placeholder: '98.6', unit: '°F' },
+  { key: 'spo2', label: 'SpO₂ Oxygen', placeholder: '99', unit: '%' },
+  { key: 'respRate', label: 'Respiratory Rate', placeholder: '18', unit: '/min' },
+  { key: 'sugar', label: 'Blood Sugar (GRBS)', placeholder: '110', unit: 'mg/dL' },
+];
+
+const ROUND_SESSION_TYPES = [
+  'Morning Round',
+  'Afternoon Visit',
+  'Evening Round',
+  'Night Call',
+  'Emergency Visit',
+  'Specialist Consult',
+  'Routine Check',
+  'Nursing Note',
+];
+
+const COMMON_CARE_SERVICES = [
+  { name: 'Saline / IV Fluid (500ml)', defaultPrice: 350 },
+  { name: 'IV Cannulation & Infusion Set', defaultPrice: 250 },
+  { name: 'IV Injection Administration', defaultPrice: 150 },
+  { name: 'IM Injection Administration', defaultPrice: 100 },
+  { name: 'Wound Dressing & Bandaging', defaultPrice: 200 },
+  { name: 'Nebulization Session', defaultPrice: 150 },
+  { name: 'ECG (12-Lead)', defaultPrice: 300 },
+  { name: 'Blood Sugar Monitoring (GRBS)', defaultPrice: 80 },
+  { name: 'Daily Nursing & Vitals Care', defaultPrice: 300 },
+];
+
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function defaultRoundType() {
+  return 'Doctor Visit';
+}
+
+export default function RoundDrawer({ open, onClose, admission, dateKey, round, onSaved }: Props) {
+  const { user } = useAuth();
+  const { addDayLog, updateDayLog } = useIpdMutations();
+  const { data: settings } = useSettings();
+  const { data: inventory = [] } = useMedicines();
+  const { create: createMedMut } = useMedicineMutations();
+  const { data: templates = [] } = useTemplates();
+
+  const admissionDay = localDateKey(admission.admissionDate);
+  const todayKey = localDateKey();
+
+  const initial = useMemo(() => {
+    if (round) {
+      return {
+        date: dateKey < admissionDay ? admissionDay : dateKey,
+        time: /^\d{2}:\d{2}$/.test(round.time || '') ? round.time : nowTime(),
+        type: round.roundType || 'Doctor Visit',
+        author: round.doctorName || admission.attendingDoctor || user?.doctorName || '',
+        vitals: round.vitals || {},
+        notes: round.doctorNotes || '',
+        nursing: round.nursingNotes || '',
+        diet: round.dietNotes || '',
+        meds: (round.medications || []).map<PrescribedMedicine>((m) => ({
+          medicineId: (m as any).medicineId,
+          name: m.name,
+          dose: m.dose || '1-0-1',
+          duration: m.timing || '5 days',
+          instructions: m.instructions || '',
+          customInstruction: m.instructions || '',
+        })),
+        procedures: (round.procedures || []).map<IpdProcedureItem>((p) => ({
+          name: p.name,
+          quantity: Math.max(1, Number(p.quantity) || 1),
+          unitPrice: Math.max(0, Number(p.unitPrice) || 0),
+          totalPrice: (Math.max(1, Number(p.quantity) || 1)) * (Math.max(0, Number(p.unitPrice) || 0)),
+        })),
+      };
+    }
+    return {
+      date: dateKey < admissionDay ? admissionDay : dateKey,
+      time: dateKey === todayKey ? nowTime() : '09:30',
+      type: defaultRoundType(),
+      author: admission.attendingDoctor || user?.doctorName || '',
+      vitals: {} as IpdVitals,
+      notes: '',
+      nursing: '',
+      diet: '',
+      meds: [] as PrescribedMedicine[],
+      procedures: [] as IpdProcedureItem[],
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, round, dateKey, admission.id]);
+
+  const [date, setDate] = useState(initial.date);
+  const [time, setTime] = useState(initial.time);
+  const [type, setType] = useState(initial.type);
+  const [author, setAuthor] = useState(initial.author);
+  const [vitals, setVitals] = useState<IpdVitals>(initial.vitals);
+  const [notes, setNotes] = useState(initial.notes);
+  const [nursing, setNursing] = useState(initial.nursing);
+  const [diet, setDiet] = useState(initial.diet);
+  const [meds, setMeds] = useState<PrescribedMedicine[]>(initial.meds);
+  const [procedures, setProcedures] = useState<IpdProcedureItem[]>(initial.procedures);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [error, setError] = useState('');
+
+  // Re-sync form state whenever initial changes
+  useEffect(() => {
+    setDate(initial.date);
+    setTime(initial.time);
+    setType(initial.type);
+    setAuthor(initial.author);
+    setVitals(initial.vitals);
+    setNotes(initial.notes);
+    setNursing(initial.nursing);
+    setDiet(initial.diet);
+    setMeds(initial.meds);
+    setProcedures(initial.procedures);
+    setError('');
+  }, [initial]);
+
+  // Search states for OPD-aligned Medicine picker
+  const [medQuery, setMedQuery] = useState('');
+
+  const stayDayNo = stayDayOf(date, admission.admissionDate);
+  const procedureTotal = procedures.reduce((sum, p) => sum + (Number(p.totalPrice) || (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)), 0);
+
+  // Filtered inventory medicines
+  const filteredMeds = useMemo(() => {
+    if (!medQuery.trim()) return [];
+    const q = medQuery.toLowerCase().trim();
+    return inventory
+      .filter((m) => m.name.toLowerCase().includes(q) && !meds.some((existing) => existing.name.toLowerCase() === m.name.toLowerCase()))
+      .slice(0, 30);
+  }, [medQuery, inventory, meds]);
+
+  // Combined care services from settings + defaults
+  const availableServices = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of COMMON_CARE_SERVICES) map.set(c.name, c.defaultPrice);
+    for (const cs of settings?.customServices || []) {
+      if (cs?.name) map.set(cs.name, Number(cs.defaultPrice ?? (cs as any).price) || 0);
+    }
+    for (const [name, price] of Object.entries(settings?.serviceRates || {})) {
+      if (!map.has(name)) map.set(name, Number(price) || 0);
+    }
+    return [...map.entries()].map(([name, price]) => ({ name, price }));
+  }, [settings]);
+
+
+
+  // Add medicine
+  const handleAddMedicine = (m: { id?: number; name: string; defaultDose?: string; defaultDuration?: string }) => {
+    setMeds((prev) => [
+      ...prev,
+      {
+        medicineId: m.id,
+        name: m.name,
+        dose: m.defaultDose || '1-0-1',
+        duration: m.defaultDuration || '5 days',
+        instructions: 'After Food',
+      },
+    ]);
+    setMedQuery('');
+  };
+
+  const handleAddNewMedicine = async (rawName: string) => {
+    const name = rawName.trim();
+    if (!name) return;
+    try {
+      const created = await createMedMut.mutateAsync({ name, category: 'Other', defaultDose: '1-0-1', defaultDuration: '5 days' });
+      handleAddMedicine(created);
+      toast(`Added "${name}" to master list and prescription.`, 'success');
+    } catch {
+      handleAddMedicine({ name, defaultDose: '1-0-1', defaultDuration: '5 days' });
+    }
+  };
+
+  const patchMed = (i: number, p: Partial<PrescribedMedicine>) => {
+    setMeds((prev) => prev.map((m, idx) => (idx === i ? { ...m, ...p } : m)));
+  };
+
+  const removeMed = (i: number) => {
+    setMeds((prev) => prev.filter((_, idx) => idx !== i));
+  };
+
+  // Add procedure
+  const handleAddProcedure = (name: string, price: number, qty = 1) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const cleanPrice = Math.max(0, Number(price) || 0);
+    const cleanQty = Math.max(1, Number(qty) || 1);
+    setProcedures((prev) => [
+      ...prev,
+      {
+        name: cleanName,
+        quantity: cleanQty,
+        unitPrice: cleanPrice,
+        totalPrice: cleanQty * cleanPrice,
+      },
+    ]);
+  };
+
+  // Add empty custom procedure row
+  const handleAddCustomEmptyRow = () => {
+    setProcedures((prev) => [
+      ...prev,
+      {
+        name: '',
+        quantity: 1,
+        unitPrice: 0,
+        totalPrice: 0,
+      },
+    ]);
+  };
+
+  const patchProcedure = (i: number, field: 'name' | 'quantity' | 'unitPrice', val: string) => {
+    setProcedures((prev) =>
+      prev.map((p, idx) => {
+        if (idx !== i) return p;
+        const updated = { ...p };
+        if (field === 'name') updated.name = val;
+        if (field === 'quantity') {
+          updated.quantity = Math.max(1, Number(val) || 1);
+          updated.totalPrice = updated.quantity * (Number(updated.unitPrice) || 0);
+        }
+        if (field === 'unitPrice') {
+          updated.unitPrice = Math.max(0, Number(val) || 0);
+          updated.totalPrice = (Number(updated.quantity) || 1) * updated.unitPrice;
+        }
+        return updated;
+      })
+    );
+  };
+
+  const removeProcedure = (i: number) => {
+    setProcedures((prev) => prev.filter((_, idx) => idx !== i));
+  };
+
+  // Apply template
+  const applyTemplate = (templateId: string) => {
+    const t = templates.find((tpl) => String(tpl.id) === templateId);
+    if (!t) return;
+    if (t.medicines && t.medicines.length > 0) {
+      setMeds((prev) => {
+        const existingNames = new Set(prev.map((m) => m.name.toLowerCase().trim()));
+        const newMeds = t.medicines
+          .filter((m) => !existingNames.has((m.name || '').toLowerCase().trim()))
+          .map((m) => ({
+            medicineId: m.medicineId,
+            name: m.name,
+            dose: m.dose || '1-0-1',
+            duration: m.duration || '5 days',
+            instructions: m.instructions || 'After Food',
+          }));
+
+        if (newMeds.length === 0 && prev.length > 0) {
+          toast(`All medicines from "${t.name}" are already added to this visit.`, 'info');
+          return prev;
+        }
+        return [...prev, ...newMeds];
+      });
+    }
+    if (t.notes && !notes) setNotes(t.notes);
+    toast(`Applied template "${t.name}"`, 'success');
+  };
+
+  // Save visit handler
+  const save = async () => {
+    if (!date || date < admissionDay) {
+      return setError(`Please choose a date on or after the admission date (${admissionDay}).`);
+    }
+
+    const cleanVitals = Object.fromEntries(
+      Object.entries(vitals).filter(([, v]) => (v || '').toString().trim())
+    ) as IpdVitals;
+
+    const formattedMeds: IpdMedicationItem[] = meds
+      .filter((m) => m.name.trim())
+      .map((m) => ({
+        name: m.name.trim(),
+        dose: m.dose?.trim() || undefined,
+        timing: m.duration?.trim() || undefined,
+        instructions: (m.instructions || '').trim() || undefined,
+      }));
+
+    const formattedProcedures: IpdProcedureItem[] = procedures
+      .filter((p) => p.name.trim())
+      .map((p) => {
+        const quantity = Math.max(1, Number(p.quantity) || 1);
+        const unitPrice = Math.max(0, Number(p.unitPrice) || 0);
+        return { name: p.name.trim(), quantity, unitPrice, totalPrice: quantity * unitPrice };
+      });
+
+    const hasContent = Boolean(
+      notes.trim() ||
+        nursing.trim() ||
+        diet.trim() ||
+        formattedMeds.length ||
+        formattedProcedures.length ||
+        Object.keys(cleanVitals).length
+    );
+
+    if (!hasContent) {
+      return setError('Please add clinical notes, vitals, medicines, or procedures to record this visit.');
+    }
+
+    const roundId = round?.id && !round.id.startsWith('legacy-') ? round.id : `rnd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const roundEntry: IpdDoctorRound = {
+      id: roundId,
+      time: time.trim() || nowTime(),
+      roundType: type,
+      doctorName: author.trim() || undefined,
+      doctorNotes: notes.trim() || undefined,
+      nursingNotes: nursing.trim() || undefined,
+      dietNotes: diet.trim() || undefined,
+      vitals: Object.keys(cleanVitals).length ? cleanVitals : undefined,
+      medications: formattedMeds,
+      medicinesAdministered: formattedMeds.map((m) => `${m.name}${m.dose ? ` (${m.dose})` : ''}`).join(', ') || undefined,
+      procedures: formattedProcedures,
+      charges: procedureTotal,
+      createdAt: round?.createdAt || new Date().toISOString(),
+    };
+
+    const existingLog = dayLogForDate(admission, date);
+
+    try {
+      if (existingLog) {
+        const currentRounds = getDayRounds(existingLog);
+        const updatedRounds = round
+          ? currentRounds.map((r) => (r.id === round.id ? roundEntry : r))
+          : [...currentRounds, roundEntry];
+        updatedRounds.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+        const allProcedures = updatedRounds.flatMap((r) => r.procedures || []);
+        const totalCharges = allProcedures.reduce(
+          (sum, p) =>
+            sum +
+            (Number(p.totalPrice) ||
+              (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)),
+          0
+        );
+        const latestRound = updatedRounds[updatedRounds.length - 1];
+
+        const payload: AddIpdDayLogInput = {
+          date: existingLog.date || date,
+          doctorNotes: latestRound?.doctorNotes || existingLog.doctorNotes,
+          nursingNotes: latestRound?.nursingNotes || existingLog.nursingNotes,
+          vitals: latestRound?.vitals || existingLog.vitals,
+          medications: latestRound?.medications || existingLog.medications,
+          medicinesAdministered:
+            latestRound?.medicinesAdministered || existingLog.medicinesAdministered,
+          procedures: allProcedures,
+          dailyCharges: totalCharges,
+          dietNotes: latestRound?.dietNotes || existingLog.dietNotes,
+          rounds: updatedRounds.map((r) => ({
+            ...r,
+            charges: (r.procedures || []).reduce(
+              (sum, p) =>
+                sum +
+                (Number(p.totalPrice) ||
+                  (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)),
+              0
+            ),
+          })),
+        };
+
+        await updateDayLog.mutateAsync({
+          id: admission.id,
+          dayNumber: existingLog.dayNumber,
+          input: payload,
+        });
+      } else {
+        const payload: AddIpdDayLogInput = {
+          date,
+          doctorNotes: roundEntry.doctorNotes,
+          nursingNotes: roundEntry.nursingNotes,
+          vitals: roundEntry.vitals,
+          medications: roundEntry.medications,
+          medicinesAdministered: roundEntry.medicinesAdministered,
+          procedures: roundEntry.procedures,
+          dailyCharges: procedureTotal,
+          dietNotes: roundEntry.dietNotes,
+          rounds: [{ ...roundEntry, charges: procedureTotal }],
+        };
+
+        await addDayLog.mutateAsync({
+          id: admission.id,
+          input: payload,
+        });
+      }
+
+      toast(round ? 'Visit updated successfully.' : `Visit recorded for Day ${stayDayNo}!`, 'success');
+      onSaved?.(date);
+      onClose();
+    } catch (err) {
+      toast(getErrorMessage(err, 'Could not save the visit.'), 'error');
+    }
+  };
+
+  const isBusy = addDayLog.isPending || updateDayLog.isPending;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      busy={isBusy}
+      wide
+      title={round ? 'Edit Doctor Visit' : 'Record Doctor Visit / Round'}
+      subtitle={`${admission.patient?.name || admission.patientId} · Bed ${admission.bedOrRoom} · Day ${stayDayNo}`}
+      footer={
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            {procedureTotal > 0 && (
+              <span style={{ fontWeight: 600, fontSize: '0.86rem', color: 'var(--accent)' }}>
+                Charges for this visit: {inr(procedureTotal)}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isBusy}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={save} disabled={isBusy}>
+              {isBusy ? 'Saving visit…' : round ? 'Update Visit' : 'Save Visit'}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {/* ── CARD 1: When & Who (Date, Time, Author, Type) ── */}
+      <div className="card card-sm" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem', marginBottom: 12 }}>
+          <Calendar size={16} style={{ color: 'var(--accent)' }} />
+          <span>Visit Schedule &amp; Clinician</span>
+        </div>
+
+        <div className={styles.grid3}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="visit-date">
+              Visit Date <span className="text-secondary" style={{ textTransform: 'none', fontWeight: 400 }}>(min: {admissionDay})</span>
+            </label>
+            <input
+              id="visit-date"
+              type="date"
+              className="form-input"
+              value={date}
+              min={admissionDay}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setError('');
+              }}
+            />
+          </div>
+
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="visit-time">
+              Visit Time
+            </label>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                id="visit-time"
+                type="time"
+                className="form-input"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                style={{ whiteSpace: 'nowrap' }}
+                onClick={() => setTime(nowTime())}
+                title="Current time"
+              >
+                Now
+              </button>
+            </div>
+          </div>
+
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="visit-by">
+              Doctor / Nurse Name
+            </label>
+            <input
+              id="visit-by"
+              className="form-input"
+              placeholder="Dr. Name or Nurse"
+              value={author}
+              onChange={(e) => setAuthor(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {/* Date Quick Shortcuts */}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Quick Date:</span>
+          <button
+            type="button"
+            className={`btn btn-xs ${date === todayKey ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={() => setDate(todayKey)}
+          >
+            Today ({todayKey})
+          </button>
+          <button
+            type="button"
+            className={`btn btn-xs ${date === admissionDay ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={() => setDate(admissionDay)}
+          >
+            Admission Day ({admissionDay})
+          </button>
+        </div>
+
+
+      </div>
+
+      {/* ── CARD 2: Vitals ── */}
+      <div className="card card-sm" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem', marginBottom: 12 }}>
+          <Stethoscope size={16} style={{ color: 'var(--accent)' }} />
+          <span>Patient Bedside Vitals</span>
+        </div>
+
+        <div className="vitals-grid">
+          {VITALS_FIELDS.map((v) => (
+            <div key={v.key} className="vital-card" style={{ textAlign: 'left' }}>
+              <div className="vital-label">
+                {v.label} <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>({v.unit})</span>
+              </div>
+              <input
+                className="form-input"
+                placeholder={v.placeholder}
+                value={vitals[v.key] || ''}
+                aria-label={v.label}
+                style={{ marginTop: 4, fontSize: '0.86rem' }}
+                onChange={(e) => setVitals((prev) => ({ ...prev, [v.key]: e.target.value }))}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── CARD 3: Clinical Notes & Observations ── */}
+      <div className="card card-sm" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem', marginBottom: 12 }}>
+          <FileText size={16} style={{ color: 'var(--accent)' }} />
+          <span>Clinical Findings &amp; Orders</span>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="visit-notes">
+            Doctor Clinical Notes &amp; Bedside Plan
+          </label>
+          <textarea
+            id="visit-notes"
+            className="form-input form-textarea"
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Clinical condition, symptoms, progress since last visit, treatment plan..."
+          />
+        </div>
+
+        <div className={styles.grid2}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="visit-nursing">
+              Nursing Shift Directives / Notes
+            </label>
+            <textarea
+              id="visit-nursing"
+              className="form-input form-textarea"
+              rows={2}
+              value={nursing}
+              onChange={(e) => setNursing(e.target.value)}
+              placeholder="IV fluid rate, dressing changes, monitor vitals Q4H..."
+            />
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="visit-diet">
+              Diet &amp; Nutrition Directives
+            </label>
+            <textarea
+              id="visit-diet"
+              className="form-input form-textarea"
+              rows={2}
+              value={diet}
+              onChange={(e) => setDiet(e.target.value)}
+              placeholder="Soft diet, salt restricted, diabetic diet..."
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* ── CARD 4: Medicines Prescribed / Administered (OPD-ALIGNED) ── */}
+      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
+            <Pill size={16} style={{ color: 'var(--accent)' }} />
+            <span>MEDICINES GIVEN / ORDERED</span>
+            {meds.length > 0 && <span className="badge badge-purple">{meds.length}</span>}
+          </div>
+
+          {templates.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="text-xs text-secondary">Template:</span>
+              <select
+                className="form-select form-input"
+                style={{ fontSize: '0.78rem', height: 32, padding: '2px 24px 2px 8px', width: 'auto' }}
+                value={selectedTemplateId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val && val !== selectedTemplateId) {
+                    applyTemplate(val);
+                    setSelectedTemplateId(val);
+                  }
+                }}
+              >
+                <option value="">Apply template…</option>
+                {templates.map((t) => (
+                  <option key={String(t.id)} value={String(t.id)}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* OPD Style Search input wrap */}
+        <div style={{ position: 'relative', zIndex: 100, marginBottom: 12 }}>
+          <div className="search-input-wrap">
+            <span className="s-icon">
+              <Search size={16} />
+            </span>
+            <input
+              className="search-input"
+              placeholder="Search medicine to add (e.g. Paracetamol, Pantoprazole, Ceftriaxone)..."
+              value={medQuery}
+              onChange={(e) => setMedQuery(e.target.value)}
+            />
+          </div>
+
+          {medQuery.trim() !== '' && (
+            <div className="search-dropdown">
+              {filteredMeds.map((m) => (
+                <div key={m.id ?? m.name} className="search-result" onClick={() => handleAddMedicine(m)}>
+                  <div className="sr-name">{m.name}</div>
+                  <div className="sr-meta">
+                    {[m.category, parseDoseToWords(m.defaultDose).en || m.defaultDose, m.defaultDuration]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+              ))}
+              <div
+                className="search-result"
+                style={{
+                  color: 'var(--accent)',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: 'var(--surface-3)',
+                }}
+                onClick={() => handleAddNewMedicine(medQuery)}
+              >
+                <Plus size={15} /> Add &quot;{medQuery.trim()}&quot; as new medicine
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Medicine Rows */}
+        {meds.length === 0 ? (
+          <div
+            style={{
+              textAlign: 'center',
+              padding: '16px',
+              color: 'var(--text-muted)',
+              fontSize: '0.84rem',
+              border: '1px dashed var(--border)',
+              borderRadius: 8,
+            }}
+          >
+            No medicines added yet. Type in the search box above to prescribe or record medications for this visit.
+          </div>
+        ) : (
+          <>
+            <div
+              className="med-row-header"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '2.2fr 1.1fr 1.1fr 2.5fr auto',
+                gap: 8,
+                padding: '4px 6px',
+                fontSize: '0.7rem',
+                color: 'var(--text-muted)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+                marginBottom: 4,
+              }}
+            >
+              <span>Medicine</span>
+              <span>Dose</span>
+              <span>Duration</span>
+              <span>Instructions</span>
+              <span />
+            </div>
+
+            {meds.map((m, i) => (
+              <div key={`${m.name}-${i}`} className="med-row" style={{ marginBottom: 6 }}>
+                <div className="med-row-field">
+                  <input
+                    className="form-input"
+                    placeholder="Medicine name"
+                    value={m.name}
+                    onChange={(e) => patchMed(i, { name: e.target.value })}
+                  />
+                </div>
+                <div className="med-row-field">
+                  <DoseSelector value={m.dose} onChange={(v) => patchMed(i, { dose: v })} />
+                </div>
+                <div className="med-row-field">
+                  <DurationSelect value={m.duration} onChange={(v) => patchMed(i, { duration: v })} />
+                </div>
+                <div className="med-row-field">
+                  <InstructionPicker
+                    instructionKeys={m.instructionKeys}
+                    customInstruction={m.customInstruction}
+                    languages={m.instructionLangs}
+                    onChange={({ instructionKeys, customInstruction, languages, formattedText }) =>
+                      patchMed(i, { instructions: formattedText, instructionKeys, customInstruction, instructionLangs: languages })
+                    }
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 2 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--red)' }}
+                    aria-label="Remove medicine"
+                    onClick={() => removeMed(i)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+
+      {/* ── CARD 5: Procedures & Charges (OPD-ALIGNED) ── */}
+      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
+            <Receipt size={16} style={{ color: 'var(--primary)' }} />
+            <span>PROCEDURES AND CHARGES</span>
+            {procedures.length > 0 && <span className="badge badge-teal">{procedures.length}</span>}
+          </div>
+          {procedureTotal > 0 && (
+            <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--accent)' }}>
+              Charges Total: {inr(procedureTotal)}
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-secondary" style={{ marginBottom: 10 }}>
+          Charges here are added to the patient&apos;s bill automatically. Room charges are calculated separately.
+        </p>
+
+        {/* Dropdown selector for procedures & custom entry */}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+          <div style={{ flex: '1 1 280px' }}>
+            <select
+              className="form-select form-input"
+              style={{ fontSize: '0.86rem', height: 38 }}
+              defaultValue=""
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) return;
+                if (val === '__custom__') {
+                  handleAddCustomEmptyRow();
+                } else {
+                  const svc = availableServices.find((s) => s.name === val);
+                  if (svc) {
+                    handleAddProcedure(svc.name, svc.price, 1);
+                  }
+                }
+                e.target.value = '';
+              }}
+            >
+              <option value="">Select procedure / service to add…</option>
+              <option value="__custom__" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                + Add Custom Procedure (Empty Row)
+              </option>
+              <optgroup label="Standard Hospital Services">
+                {availableServices.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name} {s.price ? `(${inr(s.price)})` : ''}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, height: 38 }}
+            onClick={handleAddCustomEmptyRow}
+          >
+            <Plus size={14} /> Add Custom Entry
+          </button>
+        </div>
+
+        {/* Procedures Table */}
+        {procedures.length === 0 ? (
+          <div
+            style={{
+              textAlign: 'center',
+              padding: '20px 16px',
+              color: 'var(--text-muted)',
+              fontSize: '0.84rem',
+              border: '1px dashed var(--border)',
+              borderRadius: 8,
+            }}
+          >
+            No procedures or charges added yet. Select a service from the dropdown above or click &quot;Add Custom Entry&quot; to enter details and price.
+          </div>
+        ) : (
+          <div className="table-wrap" style={{ marginTop: 8 }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Procedure / Service</th>
+                  <th style={{ width: 80, textAlign: 'center' }}>Qty</th>
+                  <th style={{ width: 130, textAlign: 'right' }}>Unit Rate (₹)</th>
+                  <th style={{ width: 120, textAlign: 'right' }}>Total (₹)</th>
+                  <th style={{ width: 44 }} />
+                </tr>
+              </thead>
+              <tbody>
+                {procedures.map((p, idx) => (
+                  <tr key={idx}>
+                    <td>
+                      <input
+                        className="form-input"
+                        placeholder="Enter procedure or service name…"
+                        value={p.name}
+                        onChange={(e) => patchProcedure(idx, 'name', e.target.value)}
+                        style={{ height: 32, fontSize: '0.84rem' }}
+                        autoFocus={!p.name}
+                      />
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="1"
+                        value={p.quantity}
+                        onChange={(e) => patchProcedure(idx, 'quantity', e.target.value)}
+                        style={{ height: 32, fontSize: '0.84rem', textAlign: 'center' }}
+                      />
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="0"
+                        placeholder="0"
+                        value={p.unitPrice || ''}
+                        onChange={(e) => patchProcedure(idx, 'unitPrice', e.target.value)}
+                        style={{ height: 32, fontSize: '0.84rem', textAlign: 'right' }}
+                      />
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {inr(p.totalPrice || p.quantity * p.unitPrice)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--red)', padding: 4 }}
+                        aria-label="Remove procedure"
+                        onClick={() => removeProcedure(idx)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className={styles.error} role="alert" style={{ marginBottom: 12, padding: 8, background: 'rgba(239, 68, 68, 0.1)', borderRadius: 6 }}>
+          {error}
+        </div>
+      )}
+    </Drawer>
+  );
+}

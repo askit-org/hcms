@@ -24,6 +24,9 @@ const ALL_MODELS: { key: AppModel; label: string; description: string }[] = [
   { key: 'REPORTS', label: 'Analytics & Financials', description: 'Revenue statistics, OPD patient volume & reports' },
   { key: 'SETTINGS', label: 'Clinic Configuration', description: 'Doctor degrees, reg numbers & letterhead settings' },
   { key: 'STAFF', label: 'Staff & Role Management', description: 'Onboarding users, dynamic roles & permission matrix' },
+  { key: 'QUEUE', label: 'OPD Queue', description: 'Token queue, calling the next patient & reordering' },
+  { key: 'BILLING', label: 'Billing & Payments', description: 'Visit bills, pending dues & recording payments' },
+  { key: 'IPD', label: 'Inpatient (IPD)', description: 'Admissions, day logs, bed transfers & discharge' },
 ];
 
 export default function CreateRoleModal({ isOpen, onClose }: CreateRoleModalProps) {

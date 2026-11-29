@@ -1,0 +1,157 @@
+@startuml frontend-sequences
+' hcms — key client-side sequences
+' Sources: app/(auth)/login/page.tsx, lib/hooks/useQueries.ts (useAuthMutations),
+'          lib/hooks/useAuth.ts, lib/hooks/usePermissions.ts, components/AppShell.tsx,
+'          lib/providers/api.ts (interceptors), lib/auth/session.ts, lib/hooks/useSessionGuard.ts,
+'          lib/hooks/useSupportSession.ts, components/admin/SupportModeBanner.tsx,
+'          app/(admin)/admin/organizations/[orgId]/page.tsx
+title hcms — Login (incl. MFA), route guarding, 401 -> logout, support session start / exit
+
+skinparam shadowing false
+skinparam defaultFontSize 11
+skinparam sequenceMessageAlign left
+autonumber "<b>[00]"
+
+actor "User" as user
+participant "LoginPage\n/login" as login
+participant "useAuthMutations\n(TanStack mutation)" as mut
+participant "axios api\n+ interceptors" as ax
+participant "useAuth\n(Zustand persist)" as store
+participant "session.ts" as sess
+participant "Next router" as router
+participant "AppShell /\nAdminShell" as shell
+participant "usePermissions" as perms
+participant "useSessionGuard" as guard
+participant "HCMS-BE /api" as api
+
+== 1. Login (with optional MFA step) ==
+user -> login : email + password, submit
+login -> login : validateForm(loginSchema) (yup)
+login -> mut : authLogin.mutateAsync({email, password})
+mut -> ax : provider.authLogin -> POST /auth/login
+ax -> api : request (withCredentials)
+alt mfaEnabled = false
+  api --> ax : 200 {success, token, user} + Set-Cookie token
+  ax --> mut : AuthResponse
+  mut -> sess : startFreshSession() (removeQueries, hcms_last_activity = now)
+  mut -> store : login({user, token}) -> isAuthenticated, token (memory),\nsessionExpiresAt = now + 7 d; persist subset to localStorage
+  mut --> login : result
+  login -> router : goToApp(): AMAN -> replace('/admin')\nelse push(getFirstAllowedRoute())
+else mfaEnabled = true
+  api --> ax : 200 {success, mfaRequired:true, mfaToken} (no cookie)
+  ax --> mut : result (store untouched: no token)
+  mut --> login : result
+  login -> login : setMfaToken(mfaToken), show code input
+  user -> login : 6-digit code or recovery code
+  login -> mut : authVerifyMfa.mutateAsync({mfaToken, code})
+  mut -> ax : POST /auth/mfa/verify
+  ax -> api : request
+  alt code valid
+    api --> ax : 200 {success, token, user} + Set-Cookie token
+    mut -> sess : startFreshSession()
+    mut -> store : login({user, token})
+    login -> router : goToApp()
+  else invalid / expired challenge / locked
+    api --> ax : 401
+    ax --> login : reject (no logout: isAuthenticated is still false)
+    login -> login : toast(message); if /expired|sign in again/ -> back to password step
+  end
+end
+note right of login
+  Wrong password and lockout also return 401 from /auth/login; the page only shows
+  a toast because the interceptor ignores 401 while not authenticated.
+  If the store is already authenticated after hydration, /login redirects at once.
+end note
+
+== 2. Route guarding (every (opd) page through AppShell) ==
+router -> shell : render layout for the new path
+shell -> store : persist.hasHydrated() / onFinishHydration
+shell -> guard : useSessionGuard(hydrated && isAuthenticated)
+shell -> perms : canAccessRoute(pathname), getFirstAllowedRoute()
+alt not hydrated, or !hasValidSession (no in-memory token or token expired), or AMAN
+  shell --> user : LoadingScreen "Restoring session..." (children not mounted)
+end
+alt !isAuthenticated
+  shell -> router : replace('/login')
+else platformRole = 'AMAN'
+  shell -> router : replace('/admin')
+else subscription locked (checkSubscriptionLock)
+  alt SUPER_ADMIN (clinic owner)
+    shell --> user : OnboardingPlansModal (lockout) -> PaymentModal
+  else staff
+    shell -> sess : logout('subscription_expired')
+  end
+else !canAccessRoute(pathname)
+  shell -> router : replace(getFirstAllowedRoute())\nSUPER_ADMIN -> /dashboard, PATIENTS read -> /appointments,\nFOLLOWUPS read -> /followup, else /appointments
+else allowed
+  shell --> user : sidebar (items filtered by hasPermission) + page
+end
+note right of perms
+  canAccessRoute: /admin* only for AMAN; SUPER_ADMIN everything else;
+  /settings, /staff, /subscription, /dashboard and / denied to others;
+  other paths map by prefix to a model (ROUTE_MODEL_MAP) and need canRead.
+  Receptionists get hard-coded QUEUE / PATIENTS / VISITS / FOLLOWUPS / BILLING
+  answers before permissions[] is consulted. UI gating only: the API enforces
+  the same models with PermissionsGuard.
+  AdminShell: not authenticated -> /login, not AMAN -> getFirstAllowedRoute().
+end note
+
+== 3. Background expiry / idle (useSessionGuard) ==
+loop every 60 s, on visibilitychange, and on 'storage' events
+  guard -> store : getState()
+  alt !isAuthenticated or sessionExpiresAt passed or in-memory token exp passed
+    guard -> sess : logout('expired')
+  else no activity for 30 min (max of local and shared hcms_last_activity)
+    guard -> sess : logout('idle')
+  else another tab cleared 'hcms-auth-storage'
+    guard -> sess : logout('manual')
+  end
+end
+
+== 4. 401 -> logout ==
+user -> shell : any action on a page
+shell -> ax : e.g. GET /patients (cookie + Bearer if in memory)
+ax -> api : request
+api --> ax : 401 (token revoked, tokenVersion bumped, user disabled, org changed, expired)
+ax -> ax : response interceptor: status 401, isAuthenticated, !skipAuthLogout
+ax -> sess : logout('unauthorized')
+sess -> sess : loggingOut guard (runs once)
+sess -> sess : queryClient.cancelQueries() + clear()
+sess -> api : POST /auth/logout {} with skipAuthLogout (errors ignored)
+api --> sess : 200, revoke jti if still valid, clear cookie
+sess -> store : logout() + persist.clearStorage()
+sess -> sess : clearAppLocalStorage() (keeps hcms_pwa_installed)\nsessionStorage.clear(); set hcms_logout_reason = 'unauthorized'
+sess -> sess : clearCacheStorage(): SW postMessage CLEAR_CACHES + caches.delete (max 1.5 s)
+sess -> router : window.location.replace('/login')
+router -> login : mount
+login -> login : read hcms_logout_reason -> toast 'Your session has expired...'
+note right of ax
+  SUBSCRIPTION_EXPIRED (403) is handled separately:
+  staff -> logout('subscription_expired');
+  clinic owner -> updateSubscription({...status:'expired'}) so AppShell shows the plan modal.
+end note
+
+== 5. Support session start (operator) ==
+user -> shell : /admin/organizations/{orgId}: pick user, enter reason
+shell -> ax : usePlatformMutations.impersonateUser -> POST /platform/impersonate {userId, reason}
+ax -> api : request (operator session)
+api --> ax : 201 {data:{token, user + isSupportSession, supportSessionBy, supportReason}}\n+ Set-Cookie token = support token (2 h), replacing the operator cookie
+ax --> shell : ImpersonateResponse
+shell -> store : useSupportSession.startSupportSession(res):\nremove legacy 'hcms_operator_backup_auth', queryClient.clear(),\nlogin({token, user})
+shell -> router : toast + window.location.href = '/dashboard' (full page load)
+router -> shell : AppShell renders SupportModeBanner ("Viewing as ... Reason ...")
+note right of store
+  After the full page load the persisted user (isSupportSession = true) is restored,
+  but the in-memory token is not. AppShell's hasValidSession check needs that token,
+  so as written the shell may stay on "Restoring session..." (see frontend-state.puml).
+end note
+
+== 6. Support session exit ==
+user -> shell : SupportModeBanner "Exit"
+shell -> sess : exitSupportSession(): toast 'Sign in again to return to the Platform Console'\n-> logout('manual')
+sess -> api : POST /auth/logout (support cookie) -> jti revoked, cookie cleared
+sess -> store : logout() + clearStorage(); wipe local data and caches
+sess -> router : location.replace('/login')
+user -> login : operator signs in again -> goToApp() -> /admin
+
+@enduml

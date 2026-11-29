@@ -86,7 +86,9 @@ export type AppModel =
   | 'REPORTS'
   | 'SETTINGS'
   | 'STAFF'
-  | 'QUEUE';
+  | 'QUEUE'
+  | 'BILLING'
+  | 'IPD';
 
 export interface ModelPermission {
   model: AppModel;
@@ -165,7 +167,38 @@ export type AuthResponse = {
   token?: string;
   user?: any;
   error?: string;
+  message?: string;
+  /** Set by /auth/login when the account has two-factor sign-in: call authVerifyMfa next. */
+  mfaRequired?: boolean;
+  mfaToken?: string;
 };
+
+export interface MfaSetupResponse {
+  success: boolean;
+  secret: string;
+  otpauthUrl: string;
+}
+
+export interface PhiAccessLogEntry {
+  id: string;
+  userId: string;
+  supportOperatorId: string | null;
+  supportOperatorEmail: string | null;
+  action: 'READ' | 'CREATE' | 'UPDATE' | 'DELETE' | 'EXPORT' | 'ERASE';
+  resource: 'PATIENT' | 'VISIT' | 'IPD' | 'BILLING' | 'QUEUE';
+  resourceId: string | null;
+  method: string;
+  route: string;
+  statusCode: number;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+export interface MfaEnableResponse {
+  success: boolean;
+  message: string;
+  recoveryCodes: string[];
+}
 
 export interface UserSubscription {
   planType: 'trial' | 'premium' | 'none';
@@ -343,6 +376,88 @@ export interface IpdDayLog {
   rounds?: IpdDoctorRound[];
 }
 
+export type IpdPaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'BANK' | 'INSURANCE' | 'OTHER';
+export type IpdPaymentType = 'ADVANCE' | 'PAYMENT' | 'REFUND';
+export type IpdChargeCategory = 'PROCEDURE' | 'LAB' | 'PHARMACY' | 'CONSUMABLE' | 'NURSING' | 'CONSULTATION' | 'OTHER';
+
+export interface IpdPayment {
+  id: string;
+  type: IpdPaymentType;
+  amount: number;
+  method: IpdPaymentMethod;
+  reference?: string | null;
+  note?: string | null;
+  receiptNumber: string;
+  receivedBy: string;
+  receivedByName?: string | null;
+  receivedAt: string;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+}
+
+export interface IpdBedSegment {
+  bedOrRoom: string;
+  dailyRate: number;
+  from: string;
+  to?: string | null;
+  note?: string | null;
+}
+
+export interface IpdCharge {
+  id: string;
+  date: string;
+  category: IpdChargeCategory;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+  createdAt: string;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+}
+
+export interface IpdLedgerLine {
+  id: string;
+  date: string;
+  kind: 'ROOM' | 'SERVICE' | 'CHARGE' | 'LEGACY' | 'PAYMENT' | 'REFUND';
+  category: string;
+  description: string;
+  quantity?: number;
+  unitPrice?: number;
+  debit: number;
+  credit: number;
+  refId?: string;
+  voided?: boolean;
+  voidReason?: string | null;
+  dayNumber?: number;
+  roundId?: string;
+  procedureName?: string;
+  procedureIndex?: number;
+  isProcedure?: boolean;
+  isExtraCharge?: boolean;
+  extraChargeId?: string;
+}
+
+/** Computed by the server from the admission's stored facts. */
+export interface IpdLedger {
+  version: number;
+  isLegacy: boolean;
+  lines: IpdLedgerLine[];
+  billableDays: number;
+  roomCharges: number;
+  serviceCharges: number;
+  otherCharges: number;
+  grossCharges: number;
+  discount: number;
+  netCharges: number;
+  paid: number;
+  refunded: number;
+  netPaid: number;
+  balanceDue: number;
+  refundDue: number;
+  asOf: string;
+}
+
 export interface IpdAdmission {
   id: string;
   admissionNumber: string;
@@ -365,6 +480,13 @@ export interface IpdAdmission {
   dischargeSummary?: string | null;
   dischargeMedications?: string | null;
   dischargeNotes?: string | null;
+  ledgerVersion?: number;
+  bedHistory?: IpdBedSegment[];
+  extraCharges?: IpdCharge[];
+  payments?: IpdPayment[];
+  discountReason?: string | null;
+  billId?: string | null;
+  ledger?: IpdLedger;
   createdAt: string;
   updatedAt?: string;
 }
@@ -375,7 +497,33 @@ export interface CreateIpdAdmissionInput {
   diagnosis: string;
   attendingDoctor?: string;
   admissionDate?: string;
+  dailyRoomRate?: number;
   advancePaid?: number;
+  advanceMethod?: IpdPaymentMethod;
+  advanceReference?: string;
+}
+
+export interface RecordIpdPaymentInput {
+  amount: number;
+  type?: IpdPaymentType;
+  method?: IpdPaymentMethod;
+  reference?: string;
+  note?: string;
+}
+
+export interface AddIpdChargeInput {
+  category: IpdChargeCategory;
+  description: string;
+  quantity?: number;
+  unitPrice: number;
+  date?: string;
+}
+
+export interface TransferIpdBedInput {
+  bedOrRoom: string;
+  dailyRate?: number;
+  transferredAt?: string;
+  note?: string;
 }
 
 export interface AddIpdDayLogInput {
@@ -396,10 +544,9 @@ export interface DischargeIpdInput {
   dischargeSummary?: string;
   dischargeMedications?: string;
   dischargeNotes?: string;
-  discount?: number;
   finalPayment?: number;
-  paymentMethod?: string;
-  cumulativeCharges?: number;
+  paymentMethod?: IpdPaymentMethod;
+  paymentReference?: string;
 }
 
 // ─── Billing Module Types ─────────────────────────────────────────
@@ -893,6 +1040,16 @@ export interface DataProvider {
   // ── Auth, Organization & Staff ─────────────────────────────────
   authLogin(input: AuthLoginInput): Promise<AuthResponse>;
   authSignup(input: AuthSignupInput): Promise<AuthResponse>;
+  authVerifyMfa(input: { mfaToken: string; code: string }): Promise<AuthResponse>;
+  mfaSetup(): Promise<MfaSetupResponse>;
+  mfaEnable(input: { code: string }): Promise<MfaEnableResponse>;
+  mfaDisable(input: { currentPassword: string; code: string }): Promise<{ success: boolean; message: string }>;
+  exportPatientData(patientId: string): Promise<Record<string, unknown>>;
+  erasePatient(patientId: string): Promise<{ success: boolean; message: string }>;
+  listPhiAccess(params: { page?: number; limit?: number; resource?: string; userId?: string }): Promise<{
+    data: PhiAccessLogEntry[];
+    meta: { page: number; limit: number; total: number };
+  }>;
   updateUser(input: UpdateUserInput): Promise<AuthResponse>;
   forgotPassword(input: ForgotPasswordInput): Promise<ForgotPasswordResponse>;
   resetPassword(input: ResetPasswordInput): Promise<ResetPasswordResponse>;
@@ -982,8 +1139,12 @@ export interface DataProvider {
   addIpdDayLog(id: string, input: AddIpdDayLogInput): Promise<IpdAdmission>;
   updateIpdDayLog(id: string, dayNumber: number, input: AddIpdDayLogInput): Promise<IpdAdmission>;
   deleteIpdDayLog(id: string, dayNumber: number): Promise<IpdAdmission>;
-  transferIpdBed(id: string, bedOrRoom: string): Promise<IpdAdmission>;
-  recordIpdPayment(id: string, amount: number): Promise<IpdAdmission>;
+  transferIpdBed(id: string, input: TransferIpdBedInput): Promise<IpdAdmission>;
+  recordIpdPayment(id: string, input: RecordIpdPaymentInput): Promise<IpdAdmission>;
+  voidIpdPayment(id: string, paymentId: string, reason: string): Promise<IpdAdmission>;
+  addIpdCharge(id: string, input: AddIpdChargeInput): Promise<IpdAdmission>;
+  voidIpdCharge(id: string, chargeId: string, reason: string): Promise<IpdAdmission>;
+  applyIpdDiscount(id: string, amount: number, reason?: string): Promise<IpdAdmission>;
   dischargeIpd(id: string, input: DischargeIpdInput): Promise<IpdAdmission>;
   deleteIpdAdmission(id: string): Promise<void>;
 

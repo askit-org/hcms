@@ -588,7 +588,7 @@ export default function AdminOrganizationPage({ params }: { params: Promise<{ or
 
               <div className="form-group">
                 <label className="form-label">
-                  To confirm, type <code>PURGE-{org.name.replace(/\s+/g, '-').toUpperCase()}</code> or <code>CONFIRM-PURGE</code>:
+                  To confirm, type <code>PURGE-{org.name.replace(/\s+/g, '-').toUpperCase()}</code>:
                 </label>
                 <input
                   className="form-input"
@@ -615,8 +615,7 @@ export default function AdminOrganizationPage({ params }: { params: Promise<{ or
                 className="btn btn-danger"
                 disabled={
                   purgeOrganizationTestData.isPending ||
-                  (purgeCode.trim() !== `PURGE-${org.name.replace(/\s+/g, '-').toUpperCase()}` &&
-                   purgeCode.trim() !== 'CONFIRM-PURGE')
+                  purgeCode.trim() !== `PURGE-${org.name.replace(/\s+/g, '-').toUpperCase()}`
                 }
               >
                 {purgeOrganizationTestData.isPending ? 'Purging…' : 'Permanently Purge Data'}

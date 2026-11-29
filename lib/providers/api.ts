@@ -26,6 +26,9 @@ import type {
   CreateIpdAdmissionInput,
   AddIpdDayLogInput,
   DischargeIpdInput,
+  TransferIpdBedInput,
+  RecordIpdPaymentInput,
+  AddIpdChargeInput,
   CreateMedicineInput,
   CreatePatientInput,
   CreateTemplateInput,
@@ -33,6 +36,9 @@ import type {
   CreateVisitInput,
   DashboardStats,
   DataProvider,
+  MfaSetupResponse,
+  MfaEnableResponse,
+  PhiAccessLogEntry,
   FollowUpItem,
   Medicine,
   MedicineListParams,
@@ -105,6 +111,7 @@ declare module 'axios' {
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || '/api',
   timeout: 15000, // 15s timeout to allow headroom for remote cloud database latency
+  withCredentials: true, // Transmit secure HttpOnly cookies on cross-origin API calls
 });
 
 // Request Interceptor: Attach the current token from useAuth store to every request
@@ -227,6 +234,34 @@ export const ApiDataProvider: DataProvider = {
   },
   async authSignup(input: AuthSignupInput): Promise<AuthResponse> {
     return api.post<AuthResponse>('/auth/signup', input).then((r) => extract<AuthResponse>(r));
+  },
+  async authVerifyMfa(input: { mfaToken: string; code: string }): Promise<AuthResponse> {
+    return api.post<AuthResponse>('/auth/mfa/verify', input).then((r) => extract<AuthResponse>(r));
+  },
+  async mfaSetup(): Promise<MfaSetupResponse> {
+    return api.post<MfaSetupResponse>('/auth/mfa/setup', {}).then((r) => extract<MfaSetupResponse>(r));
+  },
+  async mfaEnable(input: { code: string }): Promise<MfaEnableResponse> {
+    return api.post<MfaEnableResponse>('/auth/mfa/enable', input).then((r) => extract<MfaEnableResponse>(r));
+  },
+  async exportPatientData(patientId: string): Promise<Record<string, unknown>> {
+    return api.get(`/patients/${encodeURIComponent(patientId)}/export`).then((r) => r.data as Record<string, unknown>);
+  },
+  async erasePatient(patientId: string): Promise<{ success: boolean; message: string }> {
+    return api
+      .post(`/patients/${encodeURIComponent(patientId)}/erase`, { confirmationCode: 'ERASE' })
+      .then((r) => r.data as { success: boolean; message: string });
+  },
+  async listPhiAccess(params: { page?: number; limit?: number; resource?: string; userId?: string }) {
+    return api
+      .get('/audit/phi-access', { params })
+      .then((r) => r.data as { data: PhiAccessLogEntry[]; meta: { page: number; limit: number; total: number } });
+  },
+  async mfaDisable(input: { currentPassword: string; code: string }): Promise<{ success: boolean; message: string }> {
+    // A wrong password/code yields 401 — keep the session and show the error in the form
+    return api
+      .post<{ success: boolean; message: string }>('/auth/mfa/disable', input, { skipAuthLogout: true })
+      .then((r) => extract<{ success: boolean; message: string }>(r));
   },
   async updateUser(input: UpdateUserInput): Promise<AuthResponse> {
     // A wrong `currentPassword` yields 401 — surface it to the form instead of logging out
@@ -481,11 +516,27 @@ export const ApiDataProvider: DataProvider = {
   async deleteIpdDayLog(id: string, dayNumber: number): Promise<IpdAdmission> {
     return api.delete<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/day-logs/${encodeURIComponent(dayNumber)}`).then((r) => extract<IpdAdmission>(r));
   },
-  async transferIpdBed(id: string, bedOrRoom: string): Promise<IpdAdmission> {
-    return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/transfer-bed`, { bedOrRoom }).then((r) => extract<IpdAdmission>(r));
+  async transferIpdBed(id: string, input: TransferIpdBedInput): Promise<IpdAdmission> {
+    return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/transfer-bed`, input).then((r) => extract<IpdAdmission>(r));
   },
-  async recordIpdPayment(id: string, amount: number): Promise<IpdAdmission> {
-    return api.post<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/payments`, { amount }).then((r) => extract<IpdAdmission>(r));
+  async recordIpdPayment(id: string, input: RecordIpdPaymentInput): Promise<IpdAdmission> {
+    return api.post<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/payments`, input).then((r) => extract<IpdAdmission>(r));
+  },
+  async voidIpdPayment(id: string, paymentId: string, reason: string): Promise<IpdAdmission> {
+    return api
+      .post<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/payments/${encodeURIComponent(paymentId)}/void`, { reason })
+      .then((r) => extract<IpdAdmission>(r));
+  },
+  async addIpdCharge(id: string, input: AddIpdChargeInput): Promise<IpdAdmission> {
+    return api.post<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/charges`, input).then((r) => extract<IpdAdmission>(r));
+  },
+  async voidIpdCharge(id: string, chargeId: string, reason: string): Promise<IpdAdmission> {
+    return api
+      .post<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/charges/${encodeURIComponent(chargeId)}/void`, { reason })
+      .then((r) => extract<IpdAdmission>(r));
+  },
+  async applyIpdDiscount(id: string, amount: number, reason?: string): Promise<IpdAdmission> {
+    return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/discount`, { amount, reason }).then((r) => extract<IpdAdmission>(r));
   },
   async dischargeIpd(id: string, input: DischargeIpdInput): Promise<IpdAdmission> {
     return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/discharge`, input).then((r) => extract<IpdAdmission>(r));
