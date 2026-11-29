@@ -350,7 +350,8 @@ function IpdCensus() {
                     width: 7,
                     height: 7,
                     borderRadius: '50%',
-                    background: 'var(--accent-light)',
+                    background: 'var(--red, #ef4444)',
+                    boxShadow: '0 0 6px rgba(239, 68, 68, 0.6)',
                     display: 'inline-block',
                   }}
                 />
@@ -366,11 +367,12 @@ function IpdCensus() {
                     width: 7,
                     height: 7,
                     borderRadius: '50%',
-                    background: 'var(--green)',
+                    background: 'var(--green, #10b981)',
+                    boxShadow: '0 0 6px rgba(16, 185, 129, 0.6)',
                     display: 'inline-block',
                   }}
                 />
-                Vacant ({freeBeds})
+                Available ({freeBeds})
               </button>
               {kpis.notesDue > 0 && (
                 <button
@@ -380,7 +382,7 @@ function IpdCensus() {
                   style={{ borderColor: bedFilter === 'NOTES_DUE' ? 'var(--amber)' : undefined }}
                 >
                   <AlertCircle size={12} style={{ color: 'var(--amber)' }} />
-                  <span style={{ color: 'var(--amber)' }}>Notes Due ({kpis.notesDue})</span>
+                  <span style={{ color: 'var(--amber)' }}>Rounds Due ({kpis.notesDue})</span>
                 </button>
               )}
             </div>

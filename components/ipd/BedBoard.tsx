@@ -126,7 +126,7 @@ export default function BedBoard({
         {/* Unit Header */}
         <div className={styles.bedUnitHead}>
           <div className={styles.bedNumberBadge}>
-            <Bed size={13} style={{ color: notesDue ? 'var(--amber)' : 'var(--accent-light)' }} />
+            <Bed size={13} style={{ color: notesDue ? 'var(--amber, #f59e0b)' : 'var(--red, #ef4444)' }} />
             <span>{label}</span>
           </div>
 
@@ -140,7 +140,7 @@ export default function BedBoard({
                 </>
               ) : (
                 <>
-                  <CheckCircle2 size={10} /> Charted
+                  <CheckCircle2 size={10} /> Occupied
                 </>
               )}
             </span>
@@ -161,8 +161,8 @@ export default function BedBoard({
                 width: 34,
                 height: 34,
                 borderRadius: '50%',
-                background: notesDue ? 'rgba(245, 158, 11, 0.18)' : 'var(--accent-glow)',
-                color: notesDue ? 'var(--amber)' : 'var(--accent-light)',
+                background: notesDue ? 'rgba(245, 158, 11, 0.18)' : 'rgba(239, 68, 68, 0.18)',
+                color: notesDue ? 'var(--amber, #f59e0b)' : 'var(--red, #ef4444)',
                 fontWeight: 700,
                 fontSize: '0.8rem',
                 display: 'flex',
@@ -236,7 +236,7 @@ export default function BedBoard({
         {/* Unit Header */}
         <div className={styles.bedUnitHead}>
           <div className={styles.bedNumberBadge}>
-            <Bed size={13} style={{ color: 'var(--text-muted)' }} />
+            <Bed size={13} style={{ color: 'var(--green, #10b981)' }} />
             <span>{bedNumber}</span>
           </div>
           <span className={`${styles.bedStatusPill} ${styles.pillFree}`}>
@@ -245,21 +245,22 @@ export default function BedBoard({
                 width: 6,
                 height: 6,
                 borderRadius: '50%',
-                background: 'var(--green)',
+                background: 'var(--green, #10b981)',
+                boxShadow: '0 0 6px rgba(16, 185, 129, 0.6)',
                 display: 'inline-block',
               }}
             />
-            Vacant
+            Available
           </span>
         </div>
 
         {/* Unit Body */}
         <div className={styles.bedUnitBody}>
           <div className={styles.bedFreeIllustration}>
-            <BedDouble size={22} style={{ opacity: 0.35, color: 'var(--accent-light)' }} />
-            <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Ready for Admission</div>
+            <BedDouble size={22} style={{ opacity: 0.65, color: 'var(--green, #10b981)' }} />
+            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Available Bed</div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              {dailyRate > 0 ? `${inr(dailyRate)} / day` : 'Standard care'}
+              {dailyRate > 0 ? `${inr(dailyRate)} / day` : 'Ready for admission'}
             </div>
           </div>
         </div>
@@ -317,6 +318,38 @@ export default function BedBoard({
 
   return (
     <div>
+      {/* ─── Clear Bed Status Visual Legend ─── */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 16,
+          flexWrap: 'wrap',
+          fontSize: '0.78rem',
+          color: 'var(--text-secondary)',
+          marginBottom: 16,
+          padding: '8px 14px',
+          background: 'var(--surface-1)',
+          borderRadius: 8,
+          border: '1px solid var(--border)',
+          width: 'fit-content',
+        }}
+      >
+        <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Bed Status:</span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#ef4444', boxShadow: '0 0 6px rgba(239, 68, 68, 0.6)' }} />
+          <span style={{ color: '#ef4444', fontWeight: 600 }}>Occupied (Red)</span>
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#f59e0b', boxShadow: '0 0 6px rgba(245, 158, 11, 0.6)' }} />
+          <span style={{ color: '#f59e0b', fontWeight: 600 }}>Round Due Today (Yellow)</span>
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 6px rgba(16, 185, 129, 0.6)' }} />
+          <span style={{ color: '#10b981', fontWeight: 600 }}>Available (Green)</span>
+        </div>
+      </div>
+
       {/* ─── Ward Cards ─── */}
       {rooms.map((room) => {
         const beds = room.beds || [];

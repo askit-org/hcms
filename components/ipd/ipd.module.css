@@ -249,39 +249,41 @@
 /* Free / Vacant Bed Unit */
 .bedUnitFree {
   border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.015);
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.02);
 }
 
 .bedUnitFree:hover {
-  border-color: var(--accent);
-  background: rgba(13, 148, 136, 0.04);
+  border-color: var(--green, #10b981);
+  border-style: solid;
+  background: rgba(16, 185, 129, 0.07);
+  box-shadow: 0 0 0 1px var(--green, #10b981), 0 10px 28px -4px rgba(16, 185, 129, 0.25);
 }
 
 .bedUnitFree .bedUnitHead {
-  border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
+  border-bottom: 1px dashed rgba(16, 185, 129, 0.22);
 }
 
-/* Occupied Bed Unit */
+/* Occupied Bed Unit - RED */
 .bedUnitOccupied {
-  border-color: rgba(13, 148, 136, 0.35);
-  background: linear-gradient(180deg, rgba(13, 148, 136, 0.07) 0%, var(--surface-0) 100%);
+  border-color: rgba(239, 68, 68, 0.45);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.09) 0%, var(--surface-0) 100%);
 }
 
 .bedUnitOccupied:hover {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 10px 28px -4px rgba(13, 148, 136, 0.25);
+  border-color: var(--red, #ef4444);
+  box-shadow: 0 0 0 1px var(--red, #ef4444), 0 10px 28px -4px rgba(239, 68, 68, 0.3);
 }
 
-/* Occupied with Notes Due (Attention) */
+/* Occupied with Notes Due (Attention) - YELLOW */
 .bedUnitAttention {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.09) 0%, var(--surface-0) 100%);
+  border-color: rgba(245, 158, 11, 0.55);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.12) 0%, var(--surface-0) 100%);
 }
 
 .bedUnitAttention:hover {
-  border-color: var(--amber);
-  box-shadow: 0 0 0 1px var(--amber), 0 10px 28px -4px rgba(245, 158, 11, 0.25);
+  border-color: var(--amber, #f59e0b);
+  box-shadow: 0 0 0 1px var(--amber, #f59e0b), 0 10px 28px -4px rgba(245, 158, 11, 0.3);
 }
 
 /* Inside Bed Unit */
@@ -316,21 +318,21 @@
 }
 
 .pillFree {
-  background: rgba(16, 185, 129, 0.12);
+  background: rgba(16, 185, 129, 0.14);
   color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
 .pillOccupied {
-  background: rgba(13, 148, 136, 0.15);
-  color: #14b8a6;
-  border: 1px solid rgba(13, 148, 136, 0.3);
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
 .pillAttention {
-  background: rgba(245, 158, 11, 0.15);
+  background: rgba(245, 158, 11, 0.18);
   color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid rgba(245, 158, 11, 0.4);
 }
 
 .bedUnitBody {
@@ -407,17 +409,17 @@
   padding: 6px 10px;
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--accent-light);
-  background: var(--accent-glow);
-  border: 1px solid rgba(13, 148, 136, 0.25);
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
   border-radius: 6px;
   transition: all 0.15s ease;
 }
 
 .bedAdmitActionBtn:hover {
-  background: var(--accent);
+  background: #10b981;
   color: #fff;
-  border-color: var(--accent);
+  border-color: #10b981;
 }
 
 /* Filter pills */
@@ -482,7 +484,7 @@
 .bedText { font-size: 0.74rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bedFree { border-style: dashed; }
 .bedFree .bedText { color: var(--green); }
-.bedOccupied { background: var(--accent-glow); border-color: transparent; }
+.bedOccupied { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.45); }
 .bedAttention { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.45); }
 .bedSelected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.74rem; color: var(--text-secondary); margin-bottom: 12px; align-items: center; }
