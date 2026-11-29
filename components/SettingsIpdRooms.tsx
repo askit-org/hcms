@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Bed,
   Plus,
@@ -22,9 +22,10 @@ import { getErrorMessage } from '@/lib/utils/error';
 interface SettingsIpdRoomsProps {
   onSaved?: () => void;
   isModal?: boolean;
+  onDirtyChange?: (isDirty: boolean, saveFn: () => Promise<void>) => void;
 }
 
-export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsIpdRoomsProps) {
+export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChange }: SettingsIpdRoomsProps) {
   const { data: clinicSettings, isLoading } = useSettings();
   const { update: updateSettings } = useSettingsMutations();
 
@@ -55,6 +56,40 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
     }
   }, [clinicSettings?.ipdRooms]);
 
+  // Track dirty state
+  const isDirty = useMemo(() => {
+    const saved = clinicSettings?.ipdRooms || [];
+    return JSON.stringify(rooms) !== JSON.stringify(saved);
+  }, [rooms, clinicSettings?.ipdRooms]);
+
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+
+  const saveRooms = async () => {
+    setIsSaving(true);
+    try {
+      await updateSettings.mutateAsync({
+        ipdRooms: roomsRef.current,
+      });
+      toast('Hospital rooms & bed configurations saved successfully!', 'success');
+      if (onSaved) onSaved();
+    } catch (err) {
+      toast(getErrorMessage(err, 'Failed to save room configuration'), 'error');
+      throw err;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const saveRoomsRef = useRef(saveRooms);
+  saveRoomsRef.current = saveRooms;
+
+  useEffect(() => {
+    if (onDirtyChange) {
+      onDirtyChange(isDirty, () => saveRoomsRef.current());
+    }
+  }, [isDirty, onDirtyChange]);
+
   // Keep prefix updated with code
   useEffect(() => {
     if (newRoomCode.trim()) {
@@ -78,7 +113,7 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
   };
 
   // Create & Add New Ward to local rooms list
-  const handleAddNewWard = () => {
+  const handleAddNewWard = async () => {
     if (!newRoomName.trim()) {
       toast('Please enter a room or ward name', 'error');
       return;
@@ -126,7 +161,8 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
       beds: generatedBeds,
     };
 
-    setRooms((list) => [...list, newWard]);
+    const updated = [...rooms, newWard];
+    setRooms(updated);
 
     // Reset form
     setNewRoomName('');
@@ -136,27 +172,23 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
     setNewCustomBedsInput('');
     setManualBedsList([]);
     setShowAddForm(false);
-    toast(`Added "${newWard.name}" with ${generatedBeds.length} real bed(s)! Click "Save Changes" to apply.`, 'success');
+
+    try {
+      await updateSettings.mutateAsync({ ipdRooms: updated });
+      toast(`Added "${newWard.name}" with ${generatedBeds.length} bed(s) and saved to database!`, 'success');
+      if (onSaved) onSaved();
+    } catch (err) {
+      toast(`Added "${newWard.name}". Click "Save Changes" to persist.`, 'info');
+    }
   };
 
   // Save all rooms to database
   const handleSaveAll = async () => {
-    setIsSaving(true);
-    try {
-      await updateSettings.mutateAsync({
-        ipdRooms: rooms,
-      });
-      toast('Hospital rooms & bed configurations saved successfully!', 'success');
-      if (onSaved) onSaved();
-    } catch (err) {
-      toast(getErrorMessage(err, 'Failed to save room configuration'), 'error');
-    } finally {
-      setIsSaving(false);
-    }
+    await saveRooms();
   };
 
   // Add a bed to an existing room
-  const handleAddBedToExistingRoom = (roomIndex: number) => {
+  const handleAddBedToExistingRoom = async (roomIndex: number) => {
     const targetRoom = rooms[roomIndex];
     const prefix = targetRoom.roomCode?.trim() || 'BED';
     const nextNum = (targetRoom.beds?.length || 0) + 1;
@@ -175,13 +207,20 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
       bedNumber: trimmed,
     };
 
-    setRooms((list) =>
-      list.map((r, idx) => (idx === roomIndex ? { ...r, beds: [...(r.beds || []), newBed] } : r))
-    );
+    const updated = rooms.map((r, idx) => (idx === roomIndex ? { ...r, beds: [...(r.beds || []), newBed] } : r));
+    setRooms(updated);
+
+    try {
+      await updateSettings.mutateAsync({ ipdRooms: updated });
+      toast(`Bed ${trimmed} added and saved.`, 'success');
+      if (onSaved) onSaved();
+    } catch (err) {
+      toast(`Bed ${trimmed} added. Remember to save changes.`, 'info');
+    }
   };
 
   // Auto-set bed count for an existing room
-  const handleAutoSetExistingBeds = (roomIndex: number) => {
+  const handleAutoSetExistingBeds = async (roomIndex: number) => {
     const targetRoom = rooms[roomIndex];
     const currentCount = targetRoom.beds?.length || 0;
     const countStr = prompt(`How many total beds are in "${targetRoom.name}"?`, `${currentCount || 4}`);
@@ -205,10 +244,16 @@ export default function SettingsIpdRooms({ onSaved, isModal = false }: SettingsI
       };
     });
 
-    setRooms((list) =>
-      list.map((r, idx) => (idx === roomIndex ? { ...r, beds: updatedBeds } : r))
-    );
-    toast(`Set ${count} beds for ${targetRoom.name}`, 'info');
+    const updated = rooms.map((r, idx) => (idx === roomIndex ? { ...r, beds: updatedBeds } : r));
+    setRooms(updated);
+
+    try {
+      await updateSettings.mutateAsync({ ipdRooms: updated });
+      toast(`Set and saved ${count} beds for ${targetRoom.name}.`, 'success');
+      if (onSaved) onSaved();
+    } catch (err) {
+      toast(`Set ${count} beds. Remember to click Save Changes.`, 'info');
+    }
   };
 
   // Immediately delete a room and persist changes to database

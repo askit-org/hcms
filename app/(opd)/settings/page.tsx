@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { useAuthMutations, useSubscription, useSettings, useSettingsMutations } from '@/lib/hooks/useQueries';
@@ -51,6 +52,11 @@ export default function SettingsPage() {
     }
   }, [user]);
 
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const handleSave = async () => {
     // The backend requires the current password to change sign-in credentials
     if (emailChanged && !currentPassword) {
@@ -74,7 +80,18 @@ export default function SettingsPage() {
   const cancelEditing = () => {
     setIsEditing(false);
     setCurrentPassword('');
-    if (user) setFormData(f => ({ ...f, email: user.email || '' }));
+    if (user) {
+      setFormData({
+        doctorName: user.doctorName || '',
+        email: user.email || '',
+        degree: user.degree || '',
+        clinicName: user.clinicName || '',
+        address: user.address || '',
+        phone: user.phone || '',
+        regNo: user.regNo || '',
+        city: user.city || ''
+      });
+    }
   };
 
   const clearDeviceData = async () => {
@@ -112,37 +129,126 @@ export default function SettingsPage() {
   const [newCustomName, setNewCustomName] = useState('');
   const [newCustomPrice, setNewCustomPrice] = useState('');
   const [isSavingBilling, setIsSavingBilling] = useState(false);
+  const [isSavingAll, setIsSavingAll] = useState(false);
 
-  useEffect(() => {
-    if (clinicSettings) {
-      const rates = (clinicSettings as any).serviceRates || {};
-      setBillingForm({
-        consultationFee: clinicSettings.consultationFee !== undefined ? Number(clinicSettings.consultationFee) : 500,
-        followUpFee: (clinicSettings as any).followUpFee !== undefined ? Number((clinicSettings as any).followUpFee) : 300,
-        upiId: clinicSettings.upiId || '',
-        serviceRates: {
-          ivInjection: rates.ivInjection ?? 150,
-          imInjection: rates.imInjection ?? 100,
-          saline: rates.saline ?? 350,
-          dressing: rates.dressing ?? 200,
-          nebulization: rates.nebulization ?? 150,
-          ecg: rates.ecg ?? 300,
-          suture: rates.suture ?? 500,
-          grbs: rates.grbs ?? 80,
-          cannulation: rates.cannulation ?? 250,
-          nursingCare: rates.nursingCare ?? 300,
-        },
-        customServices: ((clinicSettings as any).customServices || []).map((cs: any, i: number) => ({
-          id: cs.id || `cs-${i}`,
-          name: cs.name || '',
-          defaultPrice: Number(cs.defaultPrice ?? cs.price) || 0,
-          category: cs.category,
-        })),
-      });
-    }
+  // Compute pristine baseline for billing
+  const initialBilling = useMemo(() => {
+    if (!clinicSettings) return null;
+    const rates = (clinicSettings as any).serviceRates || {};
+    return {
+      consultationFee: clinicSettings.consultationFee !== undefined ? Number(clinicSettings.consultationFee) : 500,
+      followUpFee: (clinicSettings as any).followUpFee !== undefined ? Number((clinicSettings as any).followUpFee) : 300,
+      upiId: (clinicSettings.upiId || '').trim(),
+      serviceRates: {
+        ivInjection: rates.ivInjection ?? 150,
+        imInjection: rates.imInjection ?? 100,
+        saline: rates.saline ?? 350,
+        dressing: rates.dressing ?? 200,
+        nebulization: rates.nebulization ?? 150,
+        ecg: rates.ecg ?? 300,
+        suture: rates.suture ?? 500,
+        grbs: rates.grbs ?? 80,
+        cannulation: rates.cannulation ?? 250,
+        nursingCare: rates.nursingCare ?? 300,
+      },
+      customServices: ((clinicSettings as any).customServices || []).map((cs: any, i: number) => ({
+        id: cs.id || `cs-${i}`,
+        name: cs.name || '',
+        defaultPrice: Number(cs.defaultPrice ?? cs.price) || 0,
+        category: cs.category,
+      })),
+    };
   }, [clinicSettings]);
 
-  const handleAddCustomService = () => {
+  // Track if billing is dirty
+  const isBillingDirty = useMemo(() => {
+    if (!initialBilling) return false;
+    if (Number(billingForm.consultationFee) !== Number(initialBilling.consultationFee)) return true;
+    if (Number(billingForm.followUpFee) !== Number(initialBilling.followUpFee)) return true;
+    if ((billingForm.upiId || '').trim() !== (initialBilling.upiId || '').trim()) return true;
+
+    const srA = billingForm.serviceRates || {};
+    const srB = initialBilling.serviceRates || {};
+    const keys: (keyof typeof billingForm.serviceRates)[] = [
+      'ivInjection', 'imInjection', 'saline', 'dressing', 'nebulization',
+      'ecg', 'suture', 'grbs', 'cannulation', 'nursingCare'
+    ];
+    for (const k of keys) {
+      if (Number(srA[k] ?? 0) !== Number(srB[k] ?? 0)) return true;
+    }
+
+    const csA = billingForm.customServices || [];
+    const csB = initialBilling.customServices || [];
+    if (csA.length !== csB.length) return true;
+    for (let i = 0; i < csA.length; i++) {
+      if (csA[i].name !== csB[i].name) return true;
+      if (Number(csA[i].defaultPrice) !== Number(csB[i].defaultPrice)) return true;
+    }
+
+    return false;
+  }, [billingForm, initialBilling]);
+
+  // Sync loaded settings into state when clean
+  useEffect(() => {
+    if (initialBilling && !isBillingDirty) {
+      setBillingForm(initialBilling);
+    }
+  }, [initialBilling, isBillingDirty]);
+
+  // Track if user profile is dirty
+  const isProfileDirty = useMemo(() => {
+    if (!isEditing || !user) return false;
+    return (
+      (formData.doctorName || '').trim() !== (user.doctorName || '').trim() ||
+      (formData.email || '').trim().toLowerCase() !== (user.email || '').trim().toLowerCase() ||
+      (formData.degree || '').trim() !== (user.degree || '').trim() ||
+      (formData.clinicName || '').trim() !== (user.clinicName || '').trim() ||
+      (formData.address || '').trim() !== (user.address || '').trim() ||
+      (formData.phone || '').trim() !== (user.phone || '').trim() ||
+      (formData.regNo || '').trim() !== (user.regNo || '').trim() ||
+      (formData.city || '').trim() !== (user.city || '').trim()
+    );
+  }, [isEditing, formData, user]);
+
+  // Track if IPD rooms/beds are dirty
+  const [isRoomsDirty, setIsRoomsDirty] = useState(false);
+  const saveRoomsFnRef = useRef<(() => Promise<void>) | null>(null);
+
+  const handleRoomsDirtyChange = useCallback((dirty: boolean, saveFn: () => Promise<void>) => {
+    setIsRoomsDirty(dirty);
+    saveRoomsFnRef.current = saveFn;
+  }, []);
+
+  // Global dirty flag
+  const isAnyDirty = isBillingDirty || isProfileDirty || isRoomsDirty;
+
+  // Real-time refs to avoid closure race conditions
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = isAnyDirty;
+
+  const isBillingDirtyRef = useRef(false);
+  isBillingDirtyRef.current = isBillingDirty;
+
+  const isProfileDirtyRef = useRef(false);
+  isProfileDirtyRef.current = isProfileDirty;
+
+  const isRoomsDirtyRef = useRef(false);
+  isRoomsDirtyRef.current = isRoomsDirty;
+
+  const billingFormRef = useRef(billingForm);
+  billingFormRef.current = billingForm;
+
+  const formDataRef = useRef(formData);
+  formDataRef.current = formData;
+
+  const emailChangedRef = useRef(emailChanged);
+  emailChangedRef.current = emailChanged;
+
+  const currentPasswordRef = useRef(currentPassword);
+  currentPasswordRef.current = currentPassword;
+
+  // Add custom service with immediate auto-save
+  const handleAddCustomService = async () => {
     const name = newCustomName.trim();
     const price = parseFloat(newCustomPrice) || 0;
     if (!name) {
@@ -154,22 +260,54 @@ export default function SettingsPage() {
       name,
       defaultPrice: price,
     };
-    setBillingForm(b => ({
-      ...b,
-      customServices: [...b.customServices, newService],
-    }));
+    const updatedCustomServices = [...billingForm.customServices, newService];
+    const updatedBilling = {
+      ...billingForm,
+      customServices: updatedCustomServices,
+    };
+    setBillingForm(updatedBilling);
     setNewCustomName('');
     setNewCustomPrice('');
-    toast(`Added ${name} (₹${price})`, 'success');
+
+    try {
+      await updateSettings.mutateAsync({
+        consultationFee: Number(updatedBilling.consultationFee) || 0,
+        followUpFee: Number(updatedBilling.followUpFee) || 0,
+        upiId: updatedBilling.upiId.trim() || undefined,
+        serviceRates: updatedBilling.serviceRates,
+        customServices: updatedCustomServices,
+      });
+      toast(`Added and saved procedure: ${name} (₹${price})`, 'success');
+    } catch (err: any) {
+      toast(`Added "${name}". Click Save to persist.`, 'info');
+    }
   };
 
-  const handleRemoveCustomService = (idx: number) => {
-    setBillingForm(b => ({
-      ...b,
-      customServices: b.customServices.filter((_, i) => i !== idx),
-    }));
+  // Remove custom service with immediate auto-save
+  const handleRemoveCustomService = async (idx: number) => {
+    const removed = billingForm.customServices[idx];
+    const updatedCustomServices = billingForm.customServices.filter((_, i) => i !== idx);
+    const updatedBilling = {
+      ...billingForm,
+      customServices: updatedCustomServices,
+    };
+    setBillingForm(updatedBilling);
+
+    try {
+      await updateSettings.mutateAsync({
+        consultationFee: Number(updatedBilling.consultationFee) || 0,
+        followUpFee: Number(updatedBilling.followUpFee) || 0,
+        upiId: updatedBilling.upiId.trim() || undefined,
+        serviceRates: updatedBilling.serviceRates,
+        customServices: updatedCustomServices,
+      });
+      toast(`Removed procedure "${removed?.name || ''}" and updated settings.`, 'info');
+    } catch (err: any) {
+      toast(`Removed procedure locally. Click Save to persist.`, 'info');
+    }
   };
 
+  // Explicit Save Billing Settings button handler
   const handleSaveBillingSettings = async () => {
     setIsSavingBilling(true);
     try {
@@ -187,6 +325,227 @@ export default function SettingsPage() {
       setIsSavingBilling(false);
     }
   };
+
+  // Master Save All Dirty Settings function
+  const saveAllDirtySettings = async (): Promise<boolean> => {
+    setIsSavingAll(true);
+    let ok = true;
+
+    if (isBillingDirtyRef.current) {
+      try {
+        await updateSettings.mutateAsync({
+          consultationFee: Number(billingFormRef.current.consultationFee) || 0,
+          followUpFee: Number(billingFormRef.current.followUpFee) || 0,
+          upiId: billingFormRef.current.upiId.trim() || undefined,
+          serviceRates: billingFormRef.current.serviceRates,
+          customServices: billingFormRef.current.customServices,
+        });
+      } catch (err: any) {
+        toast(getErrorMessage(err, 'Failed to save billing settings'), 'error');
+        ok = false;
+      }
+    }
+
+    if (isProfileDirtyRef.current) {
+      if (emailChangedRef.current && !currentPasswordRef.current) {
+        toast('Current password is required to change email before saving.', 'error');
+        ok = false;
+      } else {
+        const { email, ...profile } = formDataRef.current;
+        const payload: UpdateUserInput = emailChangedRef.current
+          ? { ...profile, email: email.trim(), currentPassword: currentPasswordRef.current }
+          : profile;
+        try {
+          await updateUser.mutateAsync(payload);
+          setIsEditing(false);
+          setCurrentPassword('');
+        } catch (err: any) {
+          toast(getErrorMessage(err, 'Failed to update user profile'), 'error');
+          ok = false;
+        }
+      }
+    }
+
+    if (isRoomsDirtyRef.current && saveRoomsFnRef.current) {
+      try {
+        await saveRoomsFnRef.current();
+      } catch (err: any) {
+        ok = false;
+      }
+    }
+
+    setIsSavingAll(false);
+    if (ok) {
+      toast('All settings saved successfully!', 'success');
+    }
+    return ok;
+  };
+
+  // Discard all unsaved modifications
+  const handleDiscardChanges = () => {
+    if (initialBilling) {
+      setBillingForm(initialBilling);
+    }
+    if (user) {
+      setFormData({
+        doctorName: user.doctorName || '',
+        email: user.email || '',
+        degree: user.degree || '',
+        clinicName: user.clinicName || '',
+        address: user.address || '',
+        phone: user.phone || '',
+        regNo: user.regNo || '',
+        city: user.city || ''
+      });
+      setIsEditing(false);
+      setCurrentPassword('');
+    }
+    setIsRoomsDirty(false);
+    isDirtyRef.current = false;
+    toast('Unsaved changes discarded', 'info');
+  };
+
+  // Tab switch / blur auto-save handler
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && isDirtyRef.current) {
+        saveAllDirtySettings();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (isDirtyRef.current) {
+        saveAllDirtySettings();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, []);
+
+  // Browser tab/window close warning
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirtyRef.current) {
+        saveAllDirtySettings();
+        e.preventDefault();
+        e.returnValue = 'You have unsaved changes in Settings. Do you want to leave without saving?';
+        return e.returnValue;
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, []);
+
+  // Navigation interceptor & modal state
+  const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  const [pendingNavUrl, setPendingNavUrl] = useState<string | null>(null);
+  const [isSavingAndLeaving, setIsSavingAndLeaving] = useState(false);
+
+  const handleProceedNavigation = (targetUrl: string | null) => {
+    setShowUnsavedModal(false);
+    isDirtyRef.current = false;
+    if (!targetUrl) return;
+
+    if (targetUrl === 'BACK') {
+      window.history.back();
+    } else {
+      router.push(targetUrl);
+    }
+  };
+
+  const handleModalSaveAndContinue = async () => {
+    setIsSavingAndLeaving(true);
+    try {
+      const success = await saveAllDirtySettings();
+      if (success) {
+        const target = pendingNavUrl;
+        setPendingNavUrl(null);
+        handleProceedNavigation(target);
+      }
+    } finally {
+      setIsSavingAndLeaving(false);
+    }
+  };
+
+  const handleModalDiscardAndContinue = () => {
+    handleDiscardChanges();
+    const target = pendingNavUrl;
+    setPendingNavUrl(null);
+    handleProceedNavigation(target);
+  };
+
+  const handleModalCancel = () => {
+    setShowUnsavedModal(false);
+    setPendingNavUrl(null);
+  };
+
+  // Intercept internal link clicks when dirty
+  useEffect(() => {
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (!isDirtyRef.current) return;
+
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const anchor = target.closest('a');
+      if (!anchor) return;
+
+      if (anchor.closest('.unsaved-modal-container') || anchor.closest('.unsaved-floating-bar')) return;
+
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+      if (anchor.target === '_blank') return;
+
+      try {
+        const url = new URL(anchor.href, window.location.href);
+        if (url.origin === window.location.origin && url.pathname === window.location.pathname && url.search === window.location.search) {
+          return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        setPendingNavUrl(anchor.href);
+        setShowUnsavedModal(true);
+      } catch {
+        // ignore
+      }
+    };
+
+    document.addEventListener('click', handleDocumentClick, true);
+    return () => {
+      document.removeEventListener('click', handleDocumentClick, true);
+    };
+  }, []);
+
+  // Intercept browser back/forward buttons
+  useEffect(() => {
+    if (isAnyDirty) {
+      window.history.pushState({ unsavedGuard: true }, '', window.location.href);
+    }
+
+    const handlePopState = () => {
+      if (isDirtyRef.current) {
+        window.history.pushState({ unsavedGuard: true }, '', window.location.href);
+        setPendingNavUrl('BACK');
+        setShowUnsavedModal(true);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isAnyDirty]);
 
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const { refetch: checkStatusApi, isFetching: isCheckingStatus } = useSubscription();
@@ -331,8 +690,25 @@ export default function SettingsPage() {
       {/* Account Info Profile (Editable) */}
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <User size={16} /> Account Information
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <User size={16} /> Account Information
+            </div>
+            {isProfileDirty && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(245, 158, 11, 0.15)',
+                  color: 'var(--amber, #f59e0b)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  fontWeight: 600,
+                }}
+              >
+                ● Unsaved
+              </span>
+            )}
           </div>
           {!isEditing ? (
             <button className="btn btn-secondary btn-sm" onClick={() => setIsEditing(true)}>
@@ -470,8 +846,25 @@ export default function SettingsPage() {
       {/* Billing & UPI Payment Settings */}
       <div className="card" style={{ marginBottom: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <div className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Receipt size={16} /> OPD Billing & UPI Settings
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Receipt size={16} /> OPD Billing & UPI Settings
+            </div>
+            {isBillingDirty && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(245, 158, 11, 0.15)',
+                  color: 'var(--amber, #f59e0b)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  fontWeight: 600,
+                }}
+              >
+                ● Unsaved
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -687,6 +1080,12 @@ export default function SettingsPage() {
               className="form-input"
               value={newCustomName}
               onChange={e => setNewCustomName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddCustomService();
+                }
+              }}
               style={{ flex: 2, height: 34, fontSize: '0.82rem' }}
             />
             <input
@@ -695,6 +1094,12 @@ export default function SettingsPage() {
               className="form-input"
               value={newCustomPrice}
               onChange={e => setNewCustomPrice(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddCustomService();
+                }
+              }}
               style={{ flex: 1, height: 34, fontSize: '0.82rem' }}
             />
             <button
@@ -711,7 +1116,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Hospital Inpatient (IPD) Wards & Beds */}
-      <SettingsIpdRooms />
+      <SettingsIpdRooms onDirtyChange={handleRoomsDirtyChange} />
 
       {/* Prescription Templates */}
       <SettingsTemplates />
@@ -738,6 +1143,201 @@ export default function SettingsPage() {
           router.refresh();
         }}
       />
+
+      {/* Floating Save Action Bar when dirty */}
+      {isAnyDirty && (
+        <div
+          className="unsaved-floating-bar"
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 9999,
+            background: 'var(--surface-solid, #141b2d)',
+            border: '1px solid var(--accent, #0d9488)',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
+            borderRadius: 14,
+            padding: '10px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+            width: 'calc(100% - 48px)',
+            maxWidth: 680,
+            backdropFilter: 'blur(10px)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+            <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: 'var(--amber, #f59e0b)', boxShadow: '0 0 8px #f59e0b' }} />
+            <span>You have unsaved changes in Settings</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleDiscardChanges}
+              disabled={isSavingAll}
+              style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={saveAllDirtySettings}
+              disabled={isSavingAll}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}
+            >
+              <Save size={14} />
+              {isSavingAll ? 'Saving...' : 'Save All Changes'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Modal */}
+      {mounted && showUnsavedModal && createPortal(
+        <div
+          className="modal-overlay unsaved-modal-container"
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 1000050,
+            background: 'rgba(10, 15, 30, 0.85)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={handleModalCancel}
+        >
+          <div
+            className="modal"
+            style={{
+              maxWidth: 480,
+              width: '100%',
+              padding: '24px 28px',
+              borderRadius: 16,
+              background: 'var(--surface-solid, #182235)',
+              border: '1px solid var(--border)',
+              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.55)',
+              position: 'relative',
+              zIndex: 1000060,
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 16 }}>
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  background: 'rgba(245, 158, 11, 0.15)',
+                  color: 'var(--amber, #f59e0b)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <AlertTriangle size={24} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Unsaved Changes
+                </h3>
+                <p style={{ margin: '6px 0 0 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  You have made changes in Settings that haven't been saved yet. Do you want to save them before leaving?
+                </p>
+              </div>
+            </div>
+
+            {/* Changed sections summary */}
+            <div
+              style={{
+                background: 'var(--surface-1, #1e293b)',
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                padding: '10px 14px',
+                marginBottom: 20,
+                fontSize: '0.82rem',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+              }}
+            >
+              <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2 }}>Unsaved changes in:</div>
+              {isBillingDirty && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--amber, #f59e0b)' }}>
+                  <span>●</span> OPD Billing, Procedures or UPI settings
+                </div>
+              )}
+              {isProfileDirty && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--amber, #f59e0b)' }}>
+                  <span>●</span> Doctor Account / Clinic Profile
+                </div>
+              )}
+              {isRoomsDirty && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--amber, #f59e0b)' }}>
+                  <span>●</span> Hospital IPD Wards & Beds configuration
+                </div>
+              )}
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  padding: '10px 16px',
+                  fontWeight: 600,
+                  fontSize: '0.92rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+                onClick={handleModalSaveAndContinue}
+                disabled={isSavingAndLeaving}
+              >
+                <Save size={16} />
+                {isSavingAndLeaving ? 'Saving Settings...' : 'Save Changes & Continue'}
+              </button>
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ flex: 1, justifyContent: 'center', fontSize: '0.86rem' }}
+                  onClick={handleModalCancel}
+                  disabled={isSavingAndLeaving}
+                >
+                  Stay on Settings
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ flex: 1, justifyContent: 'center', fontSize: '0.86rem', color: 'var(--red, #ef4444)' }}
+                  onClick={handleModalDiscardAndContinue}
+                  disabled={isSavingAndLeaving}
+                >
+                  Discard Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </PageTransition>
   );
 }
