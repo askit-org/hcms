@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  ChevronDown,
   Clock,
   FileText,
   Pill,
@@ -20,6 +21,7 @@ import InstructionPicker from '@/components/InstructionPicker';
 import { parseDoseToWords } from '@/lib/medicationInstructions';
 import { dayLogForDate, inr, localDateKey, stayDayOf } from './format';
 import { getDayRounds } from '@/lib/utils/ipd';
+import { getAvailableClinicServices } from '@/lib/utils/services';
 import {
   useIpdMutations,
   useMedicines,
@@ -188,18 +190,41 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       .slice(0, 30);
   }, [medQuery, inventory, meds]);
 
-  // Combined care services from settings + defaults
+  // Combined care services synchronized with doctor's configured rates in Settings
   const availableServices = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const c of COMMON_CARE_SERVICES) map.set(c.name, c.defaultPrice);
-    for (const cs of settings?.customServices || []) {
-      if (cs?.name) map.set(cs.name, Number(cs.defaultPrice ?? (cs as any).price) || 0);
-    }
-    for (const [name, price] of Object.entries(settings?.serviceRates || {})) {
-      if (!map.has(name)) map.set(name, Number(price) || 0);
-    }
-    return [...map.entries()].map(([name, price]) => ({ name, price }));
+    return getAvailableClinicServices(settings);
   }, [settings]);
+
+  // Procedure custom dropdown state
+  const [procDropdownOpen, setProcDropdownOpen] = useState(false);
+  const [procSearchQuery, setProcSearchQuery] = useState('');
+  const procDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Filtered standard hospital services for custom themed dropdown
+  const filteredServices = useMemo(() => {
+    if (!procSearchQuery.trim()) return availableServices;
+    const q = procSearchQuery.trim().toLowerCase();
+    return availableServices.filter((s) => s.name.toLowerCase().includes(q));
+  }, [availableServices, procSearchQuery]);
+
+  // Close dropdown on outside click or Escape
+  useEffect(() => {
+    if (!procDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (procDropdownRef.current && !procDropdownRef.current.contains(event.target as Node)) {
+        setProcDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setProcDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [procDropdownOpen]);
 
 
 
@@ -822,39 +847,176 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
           Charges here are added to the patient&apos;s bill automatically. Room charges are calculated separately.
         </p>
 
-        {/* Dropdown selector for procedures & custom entry */}
+        {/* Dropdown selector for procedures in App Theme & Dedicated Custom Entry Button */}
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-          <div style={{ flex: '1 1 280px' }}>
-            <select
-              className="form-select form-input"
-              style={{ fontSize: '0.86rem', height: 38 }}
-              defaultValue=""
-              onChange={(e) => {
-                const val = e.target.value;
-                if (!val) return;
-                if (val === '__custom__') {
-                  handleAddCustomEmptyRow();
-                } else {
-                  const svc = availableServices.find((s) => s.name === val);
-                  if (svc) {
-                    handleAddProcedure(svc.name, svc.price, 1);
-                  }
-                }
-                e.target.value = '';
+          <div ref={procDropdownRef} style={{ position: 'relative', flex: '1 1 300px' }}>
+            {/* Themed Dropdown Trigger Button */}
+            <button
+              type="button"
+              className="form-input"
+              onClick={() => {
+                setProcDropdownOpen((prev) => !prev);
+                setProcSearchQuery('');
               }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: '100%',
+                height: 38,
+                fontSize: '0.86rem',
+                cursor: 'pointer',
+                textAlign: 'left',
+                background: 'var(--surface-0)',
+                color: 'var(--text-secondary)',
+                border: procDropdownOpen ? '1px solid var(--accent)' : '1px solid var(--border)',
+                borderRadius: 'var(--radius)',
+                boxShadow: procDropdownOpen ? '0 0 0 1px var(--accent)' : undefined,
+                padding: '0 12px',
+              }}
+              aria-haspopup="listbox"
+              aria-expanded={procDropdownOpen}
             >
-              <option value="">Select procedure / service to add…</option>
-              <option value="__custom__" style={{ fontWeight: 700, color: 'var(--accent)' }}>
-                + Add Custom Procedure (Empty Row)
-              </option>
-              <optgroup label="Standard Hospital Services">
-                {availableServices.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name} {s.price ? `(${inr(s.price)})` : ''}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+              <span style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Select procedure / service to add…
+              </span>
+              <ChevronDown
+                size={15}
+                style={{
+                  color: 'var(--text-muted)',
+                  transition: 'transform 0.2s ease',
+                  transform: procDropdownOpen ? 'rotate(180deg)' : 'none',
+                  flexShrink: 0,
+                }}
+              />
+            </button>
+
+            {/* Custom Themed Popover Menu */}
+            {procDropdownOpen && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 4px)',
+                  left: 0,
+                  right: 0,
+                  zIndex: 9999,
+                  background: 'var(--surface-card, var(--surface-1))',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius)',
+                  boxShadow: '0 16px 36px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-light)',
+                  backdropFilter: 'blur(10px)',
+                  padding: '6px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                {/* Search filter input inside dropdown */}
+                <div style={{ position: 'relative', padding: '2px 4px 6px' }}>
+                  <Search
+                    size={13}
+                    style={{ position: 'absolute', left: 12, top: 12, color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Search procedure or service…"
+                    value={procSearchQuery}
+                    onChange={(e) => setProcSearchQuery(e.target.value)}
+                    autoFocus
+                    style={{
+                      height: 32,
+                      fontSize: '0.8rem',
+                      paddingLeft: 30,
+                      background: 'var(--surface-0)',
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </div>
+
+                {/* Section header */}
+                <div
+                  style={{
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.5px',
+                    color: 'var(--text-muted)',
+                    padding: '4px 8px 2px',
+                  }}
+                >
+                  Standard Hospital Services
+                </div>
+
+                {/* Services list (No other / custom option here) */}
+                <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+                  {filteredServices.length === 0 ? (
+                    <div style={{ padding: '12px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                      No procedures match &quot;{procSearchQuery}&quot;
+                    </div>
+                  ) : (
+                    filteredServices.map((s) => (
+                      <button
+                        key={s.name}
+                        type="button"
+                        onClick={() => {
+                          handleAddProcedure(s.name, s.price, 1);
+                          setProcDropdownOpen(false);
+                          setProcSearchQuery('');
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '7px 10px',
+                          borderRadius: 6,
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.82rem',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = 'var(--accent-glow)';
+                          e.currentTarget.style.color = 'var(--accent-light)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                          e.currentTarget.style.color = 'var(--text-primary)';
+                        }}
+                      >
+                        <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {s.name}
+                        </span>
+                        {s.price > 0 ? (
+                          <span
+                            style={{
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              color: 'var(--accent-light)',
+                              background: 'var(--surface-2)',
+                              padding: '2px 7px',
+                              borderRadius: 4,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {inr(s.price)}
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                            Custom price
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <button
