@@ -23,6 +23,7 @@ import { useSettings, useBillingMutations, useSettingsMutations, useBillForVisit
 import LoadingScreen from "./LoadingScreen";
 import { toast } from "./Toast";
 import { getErrorMessage } from "@/lib/utils/error";
+import { getAvailableClinicServices } from "@/lib/utils/services";
 import UpiQrCode from "./UpiQrCode";
 import type { Bill, CreateBillInput, CreateBillItemInput } from "@/lib/providers/types";
 
@@ -234,23 +235,7 @@ export default function CreateBillModal({
   }, [totalAmount, paidAmount]);
 
   const availableTreatments = useMemo(() => {
-    const rates = (settings as any)?.serviceRates || {};
-    const list = [
-      { name: "IV Injection", price: rates.ivInjection ?? 150 },
-      { name: "IM Injection", price: rates.imInjection ?? 100 },
-      { name: "Saline / IV Fluid", price: rates.saline ?? 350 },
-      { name: "Wound Dressing", price: rates.dressing ?? 200 },
-      { name: "Nebulization", price: rates.nebulization ?? 150 },
-      { name: "ECG", price: rates.ecg ?? 300 },
-      { name: "Suture / Stitching", price: rates.suture ?? 500 },
-      { name: "Blood Sugar (GRBS)", price: rates.grbs ?? 80 },
-    ];
-    if ((settings as any)?.customServices && Array.isArray((settings as any).customServices)) {
-      (settings as any).customServices.forEach((cs: any) => {
-        if (cs && cs.name) list.push({ name: cs.name, price: Number(cs.defaultPrice ?? cs.price) || 0 });
-      });
-    }
-    return list;
+    return getAvailableClinicServices(settings);
   }, [settings]);
 
   const handleAddItem = (nameToAdd?: string, priceToAdd?: number) => {

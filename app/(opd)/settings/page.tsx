@@ -104,6 +104,8 @@ export default function SettingsPage() {
       ecg: 300,
       suture: 500,
       grbs: 80,
+      cannulation: 250,
+      nursingCare: 300,
     },
     customServices: [] as Array<{ id: string; name: string; defaultPrice: number; category?: string }>,
   });
@@ -127,6 +129,8 @@ export default function SettingsPage() {
           ecg: rates.ecg ?? 300,
           suture: rates.suture ?? 500,
           grbs: rates.grbs ?? 80,
+          cannulation: rates.cannulation ?? 250,
+          nursingCare: rates.nursingCare ?? 300,
         },
         customServices: ((clinicSettings as any).customServices || []).map((cs: any, i: number) => ({
           id: cs.id || `cs-${i}`,
@@ -615,6 +619,24 @@ export default function SettingsPage() {
                 className="form-input"
                 value={billingForm.serviceRates.grbs}
                 onChange={e => setBillingForm(b => ({ ...b, serviceRates: { ...b.serviceRates, grbs: parseFloat(e.target.value) || 0 } }))}
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.78rem' }}>IV Cannulation Set (₹)</label>
+              <input
+                type="number"
+                className="form-input"
+                value={billingForm.serviceRates.cannulation}
+                onChange={e => setBillingForm(b => ({ ...b, serviceRates: { ...b.serviceRates, cannulation: parseFloat(e.target.value) || 0 } }))}
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ fontSize: '0.78rem' }}>Daily Nursing Care (₹)</label>
+              <input
+                type="number"
+                className="form-input"
+                value={billingForm.serviceRates.nursingCare}
+                onChange={e => setBillingForm(b => ({ ...b, serviceRates: { ...b.serviceRates, nursingCare: parseFloat(e.target.value) || 0 } }))}
               />
             </div>
           </div>

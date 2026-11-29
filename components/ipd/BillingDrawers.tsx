@@ -39,6 +39,7 @@ import UpiQrCode from '@/components/UpiQrCode';
 import { toast } from '@/components/Toast';
 import { getErrorMessage } from '@/lib/utils/error';
 import { getDayRounds } from '@/lib/utils/ipd';
+import { getAvailableClinicServices } from '@/lib/utils/services';
 import type {
   AddIpdDayLogInput,
   Bill,
@@ -688,18 +689,9 @@ export function AddChargeDrawer({
 
   const total = (Number(quantity) || 1) * (Number(unitPrice) || 0);
 
-  const availableServices = [
-    { name: 'Saline / IV Fluid (500ml)', price: 350 },
-    { name: 'IV Injection Administration', price: 150 },
-    { name: 'IM Injection Administration', price: 100 },
-    { name: 'Wound Dressing & Bandaging', price: 200 },
-    { name: 'Nebulization Session', price: 150 },
-    { name: 'ECG (12-Lead)', price: 300 },
-    { name: 'Blood Sugar Monitoring (GRBS)', price: 80 },
-    { name: 'Specialist Consultation Fee', price: 500 },
-    { name: 'Lab Investigation Charges', price: 600 },
-    { name: 'Suture / Stitching', price: 500 },
-  ];
+  const availableServices = useMemo(() => {
+    return getAvailableClinicServices(settings);
+  }, [settings]);
 
   const handleSelectPredefined = (name: string, price: number) => {
     setServiceName(name);

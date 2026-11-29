@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { inr } from './format';
 import { useSettings } from '@/lib/hooks/useQueries';
+import { getAvailableClinicServices } from '@/lib/utils/services';
 
 export interface ChargeRow {
   name: string;
@@ -17,10 +18,7 @@ export default function ServiceSearch({ value, onChange }: { value: ChargeRow[];
   const [query, setQuery] = useState('');
 
   const services = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const s of settings?.customServices || []) map.set(s.name, Number(s.defaultPrice) || 0);
-    for (const [name, price] of Object.entries(settings?.serviceRates || {})) if (!map.has(name)) map.set(name, Number(price) || 0);
-    return [...map.entries()].map(([name, price]) => ({ name, price }));
+    return getAvailableClinicServices(settings);
   }, [settings]);
 
   const matches = services.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 30);
