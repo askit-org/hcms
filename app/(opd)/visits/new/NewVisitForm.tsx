@@ -71,8 +71,8 @@ import { parseDoseToWords } from "@/lib/medicationInstructions";
 import { visitSchema, validateForm } from "@/lib/validations/schemas";
 import ConfirmModal from "@/components/ConfirmModal";
 import CreateBillModal from "@/components/CreateBillModal";
-import IpdDayLogModal from "@/components/IpdDayLogModal";
 import SettingsIpdRooms from "@/components/SettingsIpdRooms";
+import { getBedDailyRate } from "@/lib/utils/ipd";
 import SaveTemplateModal from "@/components/SaveTemplateModal";
 import CreateCategoryModal from "@/components/CreateCategoryModal";
 
@@ -218,7 +218,6 @@ export default function NewVisitForm() {
     useState(false);
   const [newlyAdmittedRecord, setNewlyAdmittedRecord] =
     useState<IpdAdmission | null>(null);
-  const [showDay1LogModal, setShowDay1LogModal] = useState(false);
 
   // Sync default attending doctor
   useEffect(() => {
@@ -782,6 +781,7 @@ export default function NewVisitForm() {
           admittedAdmission = await createAdmission.mutateAsync({
             patientId: selectedPatient!.patientId,
             bedOrRoom: chosenBed,
+            dailyRoomRate: getBedDailyRate(chosenBed, settings?.ipdRooms),
             diagnosis:
               ipdForm.diagnosis.trim() ||
               form.diagnosis.trim() ||
@@ -3616,7 +3616,7 @@ export default function NewVisitForm() {
                   }}
                   onClick={() => {
                     setShowAdmissionSuccessModal(false);
-                    router.push(`/ipd/${newlyAdmittedRecord.id}/visit?day=1`);
+                    router.push(`/ipd/${newlyAdmittedRecord.id}?tab=progress&addRound=1`);
                   }}
                 >
                   <Stethoscope size={18} />
@@ -3689,57 +3689,6 @@ export default function NewVisitForm() {
           </div>
         )}
       </AnimatePresence>
-
-      {/* Day 1 Inpatient Doctor Rounds Fullscreen Workspace */}
-      {showDay1LogModal && newlyAdmittedRecord && (
-        <IpdDayLogModal
-          isOpen={showDay1LogModal}
-          onClose={() => {
-            setShowDay1LogModal(false);
-            if (selectedPatient?.patientId) {
-              router.push(`/patients/${selectedPatient.patientId}`);
-            } else {
-              router.push("/ipd");
-            }
-          }}
-          admission={newlyAdmittedRecord}
-          initialLog={{
-            dayNumber: 1,
-            date: todayISO,
-            doctorNotes: form.prescriptionNotes || "",
-            vitals: {
-              bp: form.bp,
-              pulse: form.pulse,
-              temp: form.temp,
-              spo2: form.spo2,
-            },
-            medications: rxMeds.map((m) => ({
-              name: m.name,
-              dose: m.dose,
-              route: "Oral",
-              timing: "After Food",
-              instructions: m.instructions || "",
-            })),
-            procedures: form.treatment
-              ? [
-                  {
-                    name: form.treatment.trim(),
-                    quantity: 1,
-                    unitPrice: 0,
-                    totalPrice: 0,
-                  },
-                ]
-              : [],
-            dailyCharges: 0,
-          }}
-          onSuccess={() => {
-            setShowDay1LogModal(false);
-            toast("Day 1 Doctor Rounds saved successfully!", "success");
-            router.push("/ipd");
-          }}
-        />
-      )}
-
       {/* Template Modal */}
       <AnimatePresence>
         {showTemplateModal && (

@@ -57,10 +57,10 @@ import LoadingScreen from "@/components/LoadingScreen";
 import ErrorState from "@/components/ErrorState";
 import { DoseDisplay } from "@/components/DoseSelector";
 import ConfirmModal from "@/components/ConfirmModal";
+import PatientPrivacyActions from "@/components/PatientPrivacyActions";
 import CreateBillModal from "@/components/CreateBillModal";
 import MultiDayBillModal from "@/components/MultiDayBillModal";
 import RecordPaymentModal from "@/components/RecordPaymentModal";
-import IpdDischargeModal from "@/components/IpdDischargeModal";
 import { getBedDailyRate } from "@/lib/utils/ipd";
 
 const COMMON_CONDITIONS = [
@@ -136,8 +136,6 @@ export default function PatientDetailPage({
   };
 
   const [activeIpdId, setActiveIpdId] = useState<string | null>(null);
-  const [selectedDischargeModal, setSelectedDischargeModal] =
-    useState<IpdAdmission | null>(null);
 
   // Active or most recent discharged IPD admissions
   const activeAdmission = useMemo(() => {
@@ -498,6 +496,7 @@ export default function PatientDetailPage({
           >
             <Stethoscope size={15} /> New Visit
           </Link>
+          {patient && <PatientPrivacyActions patientId={patient.patientId} patientName={patient.name} />}
           <button className="btn btn-danger btn-sm" onClick={deletePatient}>
             <Trash2 size={14} />
           </button>
@@ -2513,7 +2512,7 @@ export default function PatientDetailPage({
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
-                                  onClick={() => setSelectedDischargeModal(adm)}
+                                  onClick={() => router.push(`/ipd/${adm.id}?tab=discharge`)}
                                   style={{
                                     display: "inline-flex",
                                     alignItems: "center",
@@ -2527,7 +2526,7 @@ export default function PatientDetailPage({
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
-                                  onClick={() => setSelectedDischargeModal(adm)}
+                                  onClick={() => router.push(`/ipd/${adm.id}?tab=discharge`)}
                                   style={{
                                     display: "inline-flex",
                                     alignItems: "center",
@@ -2619,19 +2618,6 @@ export default function PatientDetailPage({
           totalAmount={activePaymentModal.totalAmount}
           paidAmount={activePaymentModal.paidAmount}
           onSuccess={() => {
-            refetchVisits();
-          }}
-        />
-      )}
-
-      {selectedDischargeModal && (
-        <IpdDischargeModal
-          isOpen={!!selectedDischargeModal}
-          onClose={() => setSelectedDischargeModal(null)}
-          admission={selectedDischargeModal}
-          onSuccess={() => {
-            setSelectedDischargeModal(null);
-            refetchIpd();
             refetchVisits();
           }}
         />

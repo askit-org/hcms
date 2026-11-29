@@ -1,0 +1,117 @@
+@startuml frontend-state
+' hcms — client state and data flow
+' Sources: lib/hooks/useAuth.ts, lib/queryClient.ts, lib/providers/api.ts, lib/providers/index.ts,
+'          lib/hooks/useQueries.ts, lib/hooks/useSessionGuard.ts, lib/auth/session.ts,
+'          lib/hooks/useSupportSession.ts, components/AppShell.tsx, components/admin/AdminShell.tsx,
+'          components/PaymentModal.tsx, public/sw.js, components/PwaRegister.tsx
+title hcms — State and data flow (auth store, query cache, axios, session guard, service worker, logout)
+
+skinparam shadowing false
+skinparam defaultFontSize 10
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+
+package "React tree" as tree {
+  [Pages / components\n(use* hooks from useQueries.ts)] as pages
+  [AppShell / AdminShell\n(layout guards)] as shells
+  [useSessionGuard(enabled)] as guard
+  [useSupportSession] as support
+}
+
+package "Zustand: useAuth (lib/hooks/useAuth.ts)" as authStore #EEF4FF {
+  rectangle "persisted to localStorage\nkey 'hcms-auth-storage' (partialize)\n----\nisAuthenticated\nsessionExpiresAt (login time + 7 days)\nuser: id, doctorName, clinicName, degree, city,\n role, roleId, roleCode, roleName, permissions[],\n subscription, platformRole,\n isSupportSession, supportSessionBy, supportReason,\n mfaEnabled" as persisted
+  rectangle "memory only (lost on reload / hard navigation)\n----\ntoken (access JWT returned by login / signup /\n mfa verify / impersonate)\nuser fields not in partialize: email, phone,\n address, regNo, createdAt, tokenVersion,\n isVerifiedDoctor, verificationStatus" as memory
+  rectangle "actions\n----\nlogin({user, token}) -> sets sessionExpiresAt\nlogout() -> clears user/token/flags\nupdateSubscription(sub)" as actions
+}
+
+package "TanStack Query (lib/queryClient.ts)" as rq #EFFFF0 {
+  rectangle "single browser QueryClient (getQueryClient)\nstaleTime 5 min, gcTime 15 min,\nretry 1, refetchOnWindowFocus false\nkeys ['hcms', {entity}, ...]\nuseQueue: staleTime 0, refetchInterval 8 s" as qc
+}
+
+package "HTTP (lib/providers/api.ts)" as http #FFF6E8 {
+  [ApiDataProvider\n(getProvider / useProviderStore)\nofflineMode is always false] as provider
+  [axios instance\nbaseURL NEXT_PUBLIC_API_URL ('/api' fallback)\nwithCredentials: true, timeout 15 s] as axios
+  [request interceptor\nAuthorization: Bearer {useAuth.token} if present] as reqInt
+  [response interceptor] as resInt
+}
+
+package "lib/auth/session.ts" as sessMod #FFF0F5 {
+  [startFreshSession()\nremoveQueries(), write hcms_last_activity] as fresh
+  [logout(reason)\nsingle teardown path, re-entrancy guarded] as logout
+}
+
+package "Browser storage" as storage #F5F5F5 {
+  database "localStorage\nhcms-auth-storage, hcms_last_activity,\nhcms_sidebar_collapsed, hcms_hide_tx_*,\nhcms_pwa_installed (kept on logout)" as ls
+  database "sessionStorage\nhcms_logout_reason" as ss
+  database "Cookie 'token' (HttpOnly, set by API)\nnot readable by JS" as cookie
+  database "Cache Storage 'hcms-pwa-v2'" as cache
+  database "IndexedDB 'hcms_db' (legacy, deleted on demand)" as idb
+}
+
+node "Service worker /sw.js" as sw {
+  rectangle "precache: /offline.html, /manifest.webmanifest, icons, /favicon.ico\ncacheable only if: GET, same origin, not navigate,\n no Authorization header, no RSC headers / _rsc param,\n not /api/*, path in allow-list or /_next/static/ or /icons/\n/_next/static/*: cache-first; other allowed assets: stale-while-revalidate\nnavigations: network only, offline -> /offline.html\nactivate: delete caches != 'hcms-pwa-v2'\nmessage CLEAR_CACHES (same origin) -> delete all caches\npush / notificationclick handlers" as swrules
+}
+
+cloud "HCMS-BE /api" as api
+
+pages --> qc : useQuery / useMutation
+qc --> provider : queryFn / mutationFn
+provider --> axios
+axios --> reqInt
+reqInt ..> memory : read token
+reqInt --> api : HTTPS (+ cookie automatically)
+api --> resInt : response / error
+api ..> cookie : Set-Cookie on login, signup,\nmfa/verify, impersonate; cleared on logout
+resInt --> logout : 401 and isAuthenticated\nand !skipAuthLogout -> logout('unauthorized')
+resInt --> actions : SUBSCRIPTION_EXPIRED (code or message)\nowner (SUPER_ADMIN) -> updateSubscription(status 'expired')
+resInt --> logout : SUBSCRIPTION_EXPIRED, non-owner\n-> logout('subscription_expired')
+resInt ..> pages : 429 -> toast 'Too many requests'\nother errors -> toast (only when authenticated)
+
+pages --> actions : login() after authLogin / authVerifyMfa /\nauthSignup success (useAuthMutations)
+pages --> fresh : on successful login / signup
+actions --> persisted
+actions --> memory
+persisted <--> ls : zustand persist (JSON)
+
+shells ..> persisted : wait for persist hydration\nisAuthenticated, user.platformRole, subscription
+shells ..> memory : hasValidSession = isAuthenticated\n&& token && !isTokenExpired(token)
+shells --> guard : enabled = hydrated && isAuthenticated
+guard --> logout : not authenticated / sessionExpiresAt passed /\nin-memory token exp passed -> 'expired'\nno activity for 30 min (shared hcms_last_activity) -> 'idle'\nother tab removed hcms-auth-storage -> 'manual'
+guard ..> ls : activity timestamp (throttled 15 s),\nchecked every 60 s and on visibilitychange
+
+support --> qc : clear()
+support --> actions : login({token, user}) then\nwindow.location.href = '/dashboard'
+support --> logout : exitSupportSession() -> logout('manual')
+
+logout --> qc : 1. cancelQueries() + clear()
+logout --> api : 2. POST /auth/logout {skipAuthLogout}\n(revokes jti, clears cookie)
+logout --> actions : 3. useAuth.logout() + persist.clearStorage()
+logout --> ls : 4. remove every hcms_* / hcms-* key\nexcept hcms_pwa_installed
+logout --> ss : 5. sessionStorage.clear(),\nset hcms_logout_reason (if not manual)
+logout --> swrules : 6. postMessage CLEAR_CACHES
+logout --> cache : 6. caches.delete(all) (raced with 1.5 s timeout)
+logout ..> pages : 7. window.location.replace('/login')
+swrules ..> cache
+
+note right of memory
+  <b>Reload behaviour (as the code reads):</b> the token is not persisted, so after
+  a full page load the store has isAuthenticated = true but token = null.
+  AppShell / AdminShell require a token (hasValidSession) and keep showing
+  "Restoring session..." while useSessionGuard does not log out (it only checks the
+  token when one exists). Nothing calls /auth/me to restore it. The same applies
+  right after startSupportSession(), which navigates with window.location.href.
+  The cookie would still authenticate API calls; only the client gate blocks.
+end note
+
+note bottom of idb
+  clearLocalDatabase() and clearCacheStorage() are also offered as
+  "clear data on this device" on the Settings page.
+end note
+
+note bottom of resInt
+  401 on login / mfa verify is not intercepted into a logout because
+  isAuthenticated is still false; mfaDisable and credential updates
+  pass skipAuthLogout so a wrong password does not end the session.
+end note
+
+@enduml

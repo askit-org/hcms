@@ -44,9 +44,6 @@ import LoadingScreen from "@/components/LoadingScreen";
 import ErrorState from "@/components/ErrorState";
 import RecordPaymentModal from "@/components/RecordPaymentModal";
 import CreateBillModal from "@/components/CreateBillModal";
-import IpdDayLogModal from "@/components/IpdDayLogModal";
-import IpdDischargeModal from "@/components/IpdDischargeModal";
-import IpdPatientJourneyModal from "@/components/IpdPatientJourneyModal";
 import type { Patient, Visit, IpdAdmission, QueueEntry } from "@/lib/providers/types";
 import { toast } from "@/components/Toast";
 import { getErrorMessage } from "@/lib/utils/error";
@@ -174,9 +171,6 @@ export default function DashboardPage() {
   } | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState<string>("");
 
-  const [activeIpdModal, setActiveIpdModal] = useState<IpdAdmission | null>(null);
-  const [dashboardDischargeTarget, setDashboardDischargeTarget] = useState<IpdAdmission | null>(null);
-  const [journeyAdmission, setJourneyAdmission] = useState<IpdAdmission | null>(null);
 
   // Financial Summary from Backend
   const fin = useMemo(() => {
@@ -1386,7 +1380,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             className="btn btn-secondary btn-xs"
-                            onClick={() => setJourneyAdmission(adm)}
+                            onClick={() => router.push(`/ipd/${adm.id}?tab=overview`)}
                             style={{
                               color: "#8b5cf6",
                               borderColor: "rgba(139, 92, 246, 0.4)",
@@ -1401,7 +1395,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             className={`btn btn-xs ${hasRoundToday ? "btn-secondary" : "btn-primary"}`}
-                            onClick={() => setActiveIpdModal(adm)}
+                            onClick={() => router.push(`/ipd/${adm.id}?tab=progress&addRound=1`)}
                             style={hasRoundToday ? {} : { background: "#10b981", borderColor: "#10b981" }}
                           >
                             <Stethoscope size={11} /> {hasRoundToday ? "View" : "Round"}
@@ -1409,7 +1403,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             className="btn btn-ghost btn-xs"
-                            onClick={() => setDashboardDischargeTarget(adm)}
+                            onClick={() => router.push(`/ipd/${adm.id}?tab=discharge`)}
                           >
                             Discharge
                           </button>
@@ -1783,51 +1777,6 @@ export default function DashboardPage() {
           onSuccess={() => {
             refetchStats();
             refetchDues();
-          }}
-        />
-      )}
-
-      {/* Inpatient Daily Doctor Rounds Modal */}
-      {activeIpdModal && (
-        <IpdDayLogModal
-          isOpen={!!activeIpdModal}
-          onClose={() => setActiveIpdModal(null)}
-          admission={activeIpdModal}
-          onSuccess={() => {
-            refetchStats();
-            refetchIpd();
-          }}
-        />
-      )}
-
-      {/* Inpatient Discharge & Settlement Modal */}
-      {dashboardDischargeTarget && (
-        <IpdDischargeModal
-          isOpen={!!dashboardDischargeTarget}
-          onClose={() => setDashboardDischargeTarget(null)}
-          admission={dashboardDischargeTarget}
-          onSuccess={() => {
-            setDashboardDischargeTarget(null);
-            refetchStats();
-            refetchIpd();
-          }}
-        />
-      )}
-
-      {/* Interactive Multi-Day IPD Patient Journey Modal */}
-      {journeyAdmission && (
-        <IpdPatientJourneyModal
-          isOpen={!!journeyAdmission}
-          admission={journeyAdmission}
-          onClose={() => setJourneyAdmission(null)}
-          onOpenDayLog={() => {
-            setActiveIpdModal(journeyAdmission);
-          }}
-          onOpenDischarge={() => {
-            setDashboardDischargeTarget(journeyAdmission);
-          }}
-          onOpenTransfer={() => {
-            router.push("/ipd");
           }}
         />
       )}

@@ -49,6 +49,9 @@ import type {
   PendingDuesResponse,
   IpdAdmission,
   CreateIpdAdmissionInput,
+  TransferIpdBedInput,
+  RecordIpdPaymentInput,
+  AddIpdChargeInput,
   AddIpdDayLogInput,
   DischargeIpdInput,
 } from '../providers/types';
@@ -279,30 +282,33 @@ export function useVisitMutations() {
 export function useBillForVisit(visitId: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
   const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.billForVisit(visitId || ''),
     queryFn: () => provider.getBillForVisit(visitId!),
-    enabled: isAuthenticated && !!visitId,
+    enabled: isAuthenticated && !!visitId && hasPermission('BILLING', 'canRead'),
   });
 }
 
 export function useBill(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
   const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.bill(id || ''),
     queryFn: () => provider.getBillById(id!),
-    enabled: isAuthenticated && !!id,
+    enabled: isAuthenticated && !!id && hasPermission('BILLING', 'canRead'),
   });
 }
 
 export function usePendingDues() {
   const provider = useProviderStore(s => s.provider);
   const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: keys.pendingDues(),
     queryFn: () => provider.getPendingDues(),
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && hasPermission('BILLING', 'canRead'),
   });
 }
 
@@ -529,6 +535,17 @@ export function useAuthMutations() {
     }
   });
 
+  // Second sign-in step for accounts with two-factor authentication
+  const authVerifyMfa = useMutation({
+    mutationFn: (input: { mfaToken: string; code: string }) => provider.authVerifyMfa(input),
+    onSuccess: (data) => {
+      if (data.success && data.user) {
+        startFreshSession();
+        login({ user: data.user, token: data.token });
+      }
+    }
+  });
+
   const authSignup = useMutation({
     mutationFn: (input: AuthSignupInput) => provider.authSignup(input),
     onSuccess: (data) => {
@@ -559,7 +576,7 @@ export function useAuthMutations() {
     mutationFn: (input: ResetPasswordInput) => provider.resetPassword(input),
   });
 
-  return { authLogin, authSignup, updateUser, forgotPassword, resetPassword };
+  return { authLogin, authVerifyMfa, authSignup, updateUser, forgotPassword, resetPassword };
 }
 
 // ── Subscription ───────────────────────────────────────────────
@@ -1082,20 +1099,22 @@ export function usePlatformMutations() {
 export function useIpdAdmissions(params?: { status?: string; patientId?: string; search?: string }) {
   const provider = useProviderStore(s => s.provider);
   const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: ['hcms', 'ipd', params],
     queryFn: () => provider.listIpdAdmissions(params),
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && hasPermission('IPD', 'canRead'),
   });
 }
 
 export function useIpdAdmission(id: string | undefined | null) {
   const provider = useProviderStore(s => s.provider);
   const { isAuthenticated } = useAuth();
+  const { hasPermission } = usePermissions();
   return useQuery({
     queryKey: ['hcms', 'ipd', 'detail', id],
     queryFn: () => provider.getIpdAdmission(id!),
-    enabled: isAuthenticated && !!id,
+    enabled: isAuthenticated && !!id && hasPermission('IPD', 'canRead'),
   });
 }
 
@@ -1103,91 +1122,67 @@ export function useIpdMutations() {
   const qc = useQueryClient();
   const provider = useProviderStore(s => s.provider);
 
+  /** Every IPD change can move totals shown on the census, dashboard, patient page and bills. */
+  const refresh = (id?: string, updated?: IpdAdmission) => {
+    if (id && updated) qc.setQueryData(['hcms', 'ipd', 'detail', id], updated);
+    qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
+    qc.invalidateQueries({ queryKey: keys.patients() });
+    qc.invalidateQueries({ queryKey: keys.visits() });
+    qc.invalidateQueries({ queryKey: keys.dashboard() });
+    qc.invalidateQueries({ queryKey: keys.bills() });
+  };
+
   const createAdmission = useMutation({
     mutationFn: (input: CreateIpdAdmissionInput) => provider.createIpdAdmission(input),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated) => refresh(updated?.id, updated),
   });
-
   const addDayLog = useMutation({
     mutationFn: ({ id, input }: { id: string; input: AddIpdDayLogInput }) => provider.addIpdDayLog(id, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
-  const recordPayment = useMutation({
-    mutationFn: ({ id, amount }: { id: string; amount: number }) => provider.recordIpdPayment(id, amount),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
-  });
-
-  const discharge = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-      qc.invalidateQueries({ queryKey: keys.bills() });
-      qc.invalidateQueries({ queryKey: keys.pendingDues() });
-      qc.invalidateQueries({ queryKey: keys.visits() });
-    },
-  });
-
-  const deleteAdmission = useMutation({
-    mutationFn: (id: string) => provider.deleteIpdAdmission(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patient'] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'patientVisits'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-      qc.invalidateQueries({ queryKey: keys.bills() });
-      qc.invalidateQueries({ queryKey: keys.pendingDues() });
-      qc.invalidateQueries({ queryKey: keys.visits() });
-    },
-  });
-
   const updateDayLog = useMutation({
     mutationFn: ({ id, dayNumber, input }: { id: string; dayNumber: number; input: AddIpdDayLogInput }) =>
       provider.updateIpdDayLog(id, dayNumber, input),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
   const deleteDayLog = useMutation({
     mutationFn: ({ id, dayNumber }: { id: string; dayNumber: number }) => provider.deleteIpdDayLog(id, dayNumber),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    onSuccess: (updated, { id }) => refresh(id, updated),
   });
-
   const transferBed = useMutation({
-    mutationFn: ({ id, bedOrRoom }: { id: string; bedOrRoom: string }) => provider.transferIpdBed(id, bedOrRoom),
-    onSuccess: (_, { id }) => {
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd', 'detail', id] });
-      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
-      qc.invalidateQueries({ queryKey: keys.dashboard() });
-    },
+    mutationFn: ({ id, input }: { id: string; input: TransferIpdBedInput }) => provider.transferIpdBed(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const recordPayment = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: RecordIpdPaymentInput }) => provider.recordIpdPayment(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const voidPayment = useMutation({
+    mutationFn: ({ id, paymentId, reason }: { id: string; paymentId: string; reason: string }) =>
+      provider.voidIpdPayment(id, paymentId, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const addCharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: AddIpdChargeInput }) => provider.addIpdCharge(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const voidCharge = useMutation({
+    mutationFn: ({ id, chargeId, reason }: { id: string; chargeId: string; reason: string }) =>
+      provider.voidIpdCharge(id, chargeId, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const applyDiscount = useMutation({
+    mutationFn: ({ id, amount, reason }: { id: string; amount: number; reason?: string }) =>
+      provider.applyIpdDiscount(id, amount, reason),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const discharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const deleteAdmission = useMutation({
+    mutationFn: (id: string) => provider.deleteIpdAdmission(id),
+    onSuccess: () => refresh(),
   });
 
   return {
@@ -1197,6 +1192,10 @@ export function useIpdMutations() {
     deleteDayLog,
     transferBed,
     recordPayment,
+    voidPayment,
+    addCharge,
+    voidCharge,
+    applyDiscount,
     discharge,
     deleteAdmission,
   };

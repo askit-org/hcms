@@ -36,6 +36,7 @@ import CreateRoleModal from "@/components/CreateRoleModal";
 import ConfirmModal from "@/components/ConfirmModal";
 import { toast } from "@/components/Toast";
 import { getErrorMessage } from "@/lib/utils/error";
+import PhiAccessLogCard from "@/components/PhiAccessLogCard";
 import type { AppRole, AppModel } from "@/lib/providers/types";
 
 const MODEL_NAMES: Record<AppModel, string> = {
@@ -49,6 +50,8 @@ const MODEL_NAMES: Record<AppModel, string> = {
   REPORTS: "Reports",
   SETTINGS: "Settings",
   STAFF: "Staff & Roles",
+  BILLING: "Billing & Payments",
+  IPD: "Inpatient (IPD)",
 };
 
 export default function StaffPage() {
@@ -765,6 +768,12 @@ export default function StaffPage() {
       <ConfirmModal
         {...confirmModalState}
         onClose={() => setConfirmModalState((prev) => ({ ...prev, isOpen: false }))}
+      />
+      <PhiAccessLogCard
+        staffNames={Object.fromEntries([
+          ...(user ? [[user.id, user.doctorName]] : []),
+          ...staffList.map((s) => [s.id, s.name]),
+        ])}
       />
     </PageTransition>
   );

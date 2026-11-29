@@ -31,6 +31,8 @@ export interface AuthUser {
   supportSessionBy?: { id: string; email: string; name: string } | null;
   supportReason?: string | null;
   isVerifiedDoctor?: boolean;
+  /** Two-factor (authenticator app) sign-in is enabled for this account. */
+  mfaEnabled?: boolean;
   verificationStatus?: string;
 }
 
@@ -129,6 +131,7 @@ export const useAuth = create<AuthState>()(
               isSupportSession: state.user.isSupportSession,
               supportSessionBy: state.user.supportSessionBy,
               supportReason: state.user.supportReason,
+              mfaEnabled: state.user.mfaEnabled,
             }
           : null,
       }),

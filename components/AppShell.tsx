@@ -31,7 +31,7 @@ import { useSettings, useFollowUps } from "@/lib/hooks/useQueries";
 import { useAuth, checkSubscriptionLock } from "@/lib/hooks/useAuth";
 import { usePermissions, ADMIN_HOME_ROUTE } from "@/lib/hooks/usePermissions";
 import { useSessionGuard } from "@/lib/hooks/useSessionGuard";
-import { isTokenExpired, logout } from "@/lib/auth/session";
+import { hasClientSession, logout, verifyCookieSession } from "@/lib/auth/session";
 import type { Patient, AppModel } from "@/lib/providers/types";
 import ThemeToggle from "@/components/ThemeToggle";
 import SubscriptionBanner from "@/components/SubscriptionBanner";
@@ -305,7 +305,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // Only run background clinical queries if the clinic subscription is active
   const { data: settings } = useSettings({ enabled: !subLock.isLocked });
   const { today } = useFollowUps({ enabled: !subLock.isLocked });
-  const hasValidSession = isAuthenticated && !!token && !isTokenExpired(token);
+  const sessionExpiresAt = useAuth((s) => s.sessionExpiresAt);
+  const hasValidSession = hasClientSession({ isAuthenticated, token, sessionExpiresAt });
+
+  useEffect(() => {
+    if (hasHydrated && isAuthenticated) void verifyCookieSession();
+  }, [hasHydrated, isAuthenticated]);
 
   // Token expiry, idle timeout and cross-tab logout
   useSessionGuard(hasHydrated && isAuthenticated);

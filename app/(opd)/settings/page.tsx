@@ -12,6 +12,7 @@ import SettingsTemplates from '@/components/SettingsTemplates';
 import SettingsOptions from '@/components/SettingsOptions';
 import SettingsIpdRooms from '@/components/SettingsIpdRooms';
 import PaymentModal from '@/components/PaymentModal';
+import SecurityMfaCard from '@/components/SecurityMfaCard';
 import type { UpdateUserInput } from '@/lib/providers/types';
 import { clearAppLocalStorage, clearCacheStorage, clearLocalDatabase } from '@/lib/auth/session';
 
@@ -437,6 +438,9 @@ export default function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Two-factor sign-in */}
+      <SecurityMfaCard />
 
       {/* Prescription Preview */}
       <div className="card" style={{ marginBottom: 24 }}>

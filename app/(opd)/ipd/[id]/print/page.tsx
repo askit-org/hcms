@@ -5,12 +5,13 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useIpdAdmission, usePatient, useSettings } from '@/lib/hooks/useQueries';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { Printer, MessageCircle, Share2, Receipt, FileText, Bed, ArrowLeft, Pill } from 'lucide-react';
+import { Printer, MessageCircle, Share2, Receipt, FileText, ArrowLeft } from 'lucide-react';
 import { toast } from '@/components/Toast';
 import LoadingScreen from '@/components/LoadingScreen';
 import PageTransition from '@/components/PageTransition';
 import { parseDoseToWords } from '@/lib/medicationInstructions';
 import { getBedDailyRate } from '@/lib/utils/ipd';
+import { ledgerOf } from '@/components/ipd/format';
 import type { PrescribedMedicine } from '@/lib/providers/types';
 
 export default function IpdPrintPage({ params }: { params: Promise<{ id: string }> }) {
@@ -45,17 +46,14 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   }, [admission?.dischargeMedications]);
 
   // Stay days calculation (hook must be called before any early return)
-  const stayDays = useMemo(() => {
-    if (!admission?.admissionDate) return 1;
-    const end = admission.dischargeDate ? new Date(admission.dischargeDate).getTime() : Date.now();
-    const start = new Date(admission.admissionDate).getTime();
-    return Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
-  }, [admission?.admissionDate, admission?.dischargeDate]);
+  const stayDays = useMemo(() => (admission ? ledgerOf(admission).billableDays : 1), [admission]);
 
   // Bed daily rate resolution (hook must be called before any early return)
   const dailyBedRate = useMemo(() => {
-    return getBedDailyRate(admission?.bedOrRoom, settings?.ipdRooms);
-  }, [admission?.bedOrRoom, settings?.ipdRooms]);
+    const segments = admission?.bedHistory || [];
+    const recorded = segments.length ? Number(segments[segments.length - 1].dailyRate) : 0;
+    return recorded > 0 ? recorded : getBedDailyRate(admission?.bedOrRoom, settings?.ipdRooms);
+  }, [admission?.bedOrRoom, admission?.bedHistory, settings?.ipdRooms]);
 
   const clinic = {
     doctorName: admission?.attendingDoctor || settings?.doctorName || user?.doctorName || 'Dr. Administrator',
@@ -84,14 +82,13 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   const age = patient.age || (patient.dob ? new Date().getFullYear() - new Date(patient.dob).getFullYear() : '');
   const isDischarged = admission.status === 'DISCHARGED';
 
-  const bedChargesTotal = stayDays * dailyBedRate;
-  const proceduresChargesTotal = (admission.dayWiseLogs || []).reduce((sum, l) => sum + (Number(l.dailyCharges) || 0), 0);
-
-  // If already discharged, use admission.cumulativeCharges (or procedures + bed charges if higher)
-  const subtotal = Math.max(Number(admission.cumulativeCharges || 0), bedChargesTotal + proceduresChargesTotal);
-  const discount = Number(admission.discount || 0);
-  const totalPaid = Number(admission.totalPaid || 0);
-  const balanceDue = Math.max(0, subtotal - discount - totalPaid);
+  // All amounts come from the server-computed ledger so print, bill and screen always agree.
+  const ledger = ledgerOf(admission);
+  const bedChargesTotal = ledger.roomCharges;
+  const subtotal = ledger.grossCharges;
+  const discount = ledger.discount;
+  const totalPaid = ledger.netPaid;
+  const balanceDue = ledger.balanceDue;
   const discPercent = subtotal > 0 ? Math.round((discount / subtotal) * 100) : 0;
 
   // WhatsApp formatted statement share
@@ -217,8 +214,8 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
         doc.save(fileName);
         toast('PDF Downloaded successfully!', 'success');
       }
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
         toast('Could not generate PDF.', 'error');
       }
     }

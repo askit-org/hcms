@@ -1,0 +1,271 @@
+@startuml frontend-components
+' hcms (Next.js 16 App Router) — route tree, layouts, and what each page uses
+' Sources: app/**/page.tsx, app/**/layout.tsx, components/**, lib/hooks/**
+' Route groups "(auth)", "(opd)", "(admin)" only select a layout; they are not part of the URL.
+' There is no proxy.ts (Next 16's replacement for middleware.ts): all route guarding is client-side.
+title hcms — Route tree, layouts, page components and hooks
+
+skinparam shadowing false
+skinparam defaultFontSize 10
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+hide circle
+hide empty methods
+left to right direction
+
+class "app/layout.tsx (RootLayout)" as root <<root layout>> {
+  font: next/font Inter
+  metadata + viewport, manifest /manifest.webmanifest (app/manifest.ts)
+  AppProvider = ThemeProvider(next-themes) + QueryClientProvider(getQueryClient)
+    and ReactQueryDevtools (development only)
+  ToastContainer, PwaRegister (registers /sw.js), PwaInstallBanner
+}
+
+class "/  (app/page.tsx)" as home <<page, client>> {
+  waits for useAuth.persist hydration
+  -> /admin (AMAN) | /dashboard | /login
+  uses: useAuth, isPlatformAdminUser, LoadingScreen
+}
+
+class "/privacy  (app/privacy/page.tsx)" as privacy <<page, server, public>> {
+  static privacy notice (template text), exports metadata
+  no layout guard, linked from the sign-up page
+}
+
+package "(auth) — AuthLayout: centered card, no guard" as G_auth #EEF4FF {
+  class "/login" as login <<page>> {
+    step 1 email + password -> authLogin
+    step 2 (mfaRequired) 6-digit / recovery code -> authVerifyMfa
+    shows LOGOUT_REASON_KEY toast (idle / expired / subscription)
+    redirect: getFirstAllowedRoute() or /admin
+    hooks: useAuth, usePermissions, useAuthMutations
+    components: Toast; schema: loginSchema (yup)
+  }
+  class "/signup" as signup <<page>> {
+    hooks: useAuth, useAuthMutations (authSignup)
+    components: Toast; link to /privacy
+  }
+  class "/forgot-password" as forgot <<page>> {
+    hooks: useAuthMutations (forgotPassword)
+  }
+  class "/reset-password?token=" as reset <<page>> {
+    hooks: useSearchParams, useAuthMutations (resetPassword)
+  }
+}
+
+package "(opd) — AppShell (components/AppShell.tsx)" as G_opd #EFFFF0 {
+  class "AppShell" as appshell <<layout guard>> {
+    hooks: useAuth, usePermissions, useSessionGuard,
+      useSettings, useFollowUps (only when not subscription-locked)
+    renders: sidebar nav (filtered by hasPermission / isSuperAdmin),
+      ThemeToggle, GlobalAnnouncementBanner (useActiveAnnouncements),
+      SupportModeBanner (useSupportSession), SubscriptionBanner (SUPER_ADMIN),
+      OnboardingPlansModal (lockout -> PaymentModal), LoadingScreen
+    guard: not authenticated -> /login, AMAN -> /admin,
+      subscription locked -> logout (staff) or plan modal (owner),
+      !canAccessRoute(path) -> getFirstAllowedRoute()
+  }
+  class "/dashboard  [SUPER_ADMIN only]" as dash <<page>> {
+    hooks: useDashboardStats, useQueue, useQueueMutations (callNext, updateStatus),
+      usePendingDues, useIpdAdmissions, useReports, useSettings, useVisitMutations
+    components: RecordPaymentModal, CreateBillModal, IpdDayLogModal,
+      IpdDischargeModal, IpdPatientJourneyModal, ErrorState, LoadingScreen
+  }
+  class "/appointments  [QUEUE read]" as appts <<page>> {
+    OPD token queue: enqueue, call next, drag reorder, status
+    hooks: useQueue (polls 8 s), useQueueMutations, usePatients,
+      usePatientMutations, usePermissions
+  }
+  class "/patients  [PATIENTS read]" as patients <<page>> {
+    hooks: usePatients, useDeletedPatients, usePatientMutations,
+      useAppOptions, usePermissions
+    components: ConfirmModal, Pagination, ErrorState
+  }
+  class "/patients/new" as patnew <<page>> {
+    hooks: usePatientMutations; components: ConfirmModal
+  }
+  class "/patients/[patientId]" as patdetail <<page>> {
+    hooks: usePatient, usePatientVisits, usePatientMutations,
+      useVisitMutations, useIpdAdmissions, useIpdMutations, useSettings
+    components: PatientPrivacyActions (SUPER_ADMIN: export / erase),
+      CreateBillModal, MultiDayBillModal, RecordPaymentModal,
+      IpdDischargeModal, DoseSelector, ConfirmModal
+  }
+  class "/visits/new  (NewVisitForm)  [VISITS read]" as visnew <<page>> {
+    hooks: usePatient, usePatientVisits, useVisitMutations,
+      useQueue, useQueueMutations, useIpdAdmissions, useIpdMutations,
+      useMedicines, useMedicineMutations, useTemplates,
+      useAppOptions, useAppOptionMutations, useSettings, useAuth
+    components: CreateBillModal, IpdDayLogModal, SettingsIpdRooms,
+      ChiefComplaintsPicker, DoseSelector, InstructionPicker,
+      VoiceInputButton, SaveTemplateModal, CreateCategoryModal, ConfirmModal
+  }
+  class "/visits/[visitId]/edit  (EditVisitForm)" as visedit <<page>> {
+    hooks: useVisit, useVisitMutations, usePatient, useQueue,
+      useQueueMutations, useMedicines, useTemplates, useAppOptions
+    components: CreateBillModal, ChiefComplaintsPicker, DoseSelector,
+      InstructionPicker, VoiceInputButton, SaveTemplateModal, CreateCategoryModal
+  }
+  class "/visits/[visitId]/print" as visprint <<page>> {
+    hooks: useVisit, usePatient, useBillForVisit, useSettings
+  }
+  class "/prescription  [VISITS read]" as rx <<page>> {
+    hooks: useMedicines, useMedicineMutations, useTemplates, useTemplateMutations
+    components: DoseSelector, InstructionPicker, SaveTemplateModal, ConfirmModal
+  }
+  class "/followup  [FOLLOWUPS read]" as fu <<page>> {
+    hooks: useFollowUps, useVisitMutations, usePendingDues,
+      useQuery (direct provider call)
+    components: RecordPaymentModal
+  }
+  class "/ipd  [IPD read]" as ipd <<page>> {
+    hooks: useIpdAdmissions, useIpdMutations, useSettings, useSettingsMutations
+    components: SettingsIpdRooms, IpdDayLogModal, IpdDischargeModal,
+      IpdBedTransferModal, IpdPatientJourneyModal
+  }
+  class "/ipd/[id]" as ipddetail <<page>> {
+    hooks: useIpdAdmission, useIpdMutations, useSettings
+    components: IpdDischargeModal, IpdBedTransferModal
+  }
+  class "/ipd/[id]/visit" as ipdvisit <<page>> {
+    hooks: useIpdAdmission, useIpdMutations, useMedicines,
+      useMedicineMutations, useSettings
+    components: DoseSelector, InstructionPicker
+  }
+  class "/ipd/[id]/print" as ipdprint <<page>> {
+    hooks: useIpdAdmission, usePatient, useSettings
+  }
+  class "/medicines  [MEDICINES read]" as meds <<page>> {
+    hooks: useMedicines, useMedicineMutations
+    components: BulkImportModal (xlsx via lib/excelParser), DoseSelector
+  }
+  class "/reports  [REPORTS read]" as reports <<page>> {
+    hooks: useReports, useIpdAdmissions, useSettings
+    components: VisualAnalyticsBoard (charts/InteractiveBarChart,
+      charts/InteractiveDonutChart, AnalyticsDrilldownModal)
+  }
+  class "/settings  [SUPER_ADMIN only]" as settings <<page>> {
+    hooks: useSettings, useSettingsMutations, useAuthMutations (updateUser),
+      useSubscription
+    components: SecurityMfaCard (MFA setup / enable / disable, QR via qrcode),
+      SettingsTemplates, SettingsOptions, SettingsIpdRooms, PaymentModal
+    "clear device data": clearAppLocalStorage, clearCacheStorage, clearLocalDatabase
+  }
+  class "/staff  [SUPER_ADMIN only]" as staff <<page>> {
+    hooks: useOrganizationInfo, useRoles, useRoleMutations, useStaffMutations
+    components: OnboardStaffModal, CreateRoleModal (models incl. QUEUE, BILLING, IPD),
+      ConfirmModal, PhiAccessLogCard (GET /audit/phi-access)
+  }
+}
+
+package "(admin) — AdminShell (components/admin/AdminShell.tsx)" as G_admin #F5F5F5 {
+  class "AdminShell" as adminshell <<layout guard>> {
+    hooks: useAuth, usePermissions, useSessionGuard, usePlatformLivePulse
+    guard: not authenticated -> /login, not AMAN -> getFirstAllowedRoute()
+    nav: Organizations, SaaS Analytics, Incidents, Announcements,
+      Transactions, Audit & Archival
+  }
+  class "/admin" as adm <<page>> {
+    hooks: usePlatformStats, usePlatformOrganizations
+    components: LivePulseWidget, LiveActivityFeed, Pagination
+  }
+  class "/admin/organizations/[orgId]" as admorg <<page>> {
+    hooks: usePlatformOrganization, usePlatformMutations
+      (impersonateUser, subscription, user status, verify doctor,
+      export, purge), useSupportSession (startSupportSession)
+    components: SubscriptionActionModal, ClinicOnboardingCard
+      (usePlatformOnboarding), ConfirmModal
+  }
+  class "/admin/analytics" as admana <<page>> {
+    hooks: usePlatformAnalytics
+  }
+  class "/admin/announcements" as admann <<page>> {
+    hooks: usePlatformAnnouncements, usePlatformMutations
+  }
+  class "/admin/audit" as admaud <<page>> {
+    hooks: usePlatformAuditLogs, usePlatformAuditMonths, usePlatformMutations
+  }
+  class "/admin/incidents" as adminc <<page>> {
+    hooks: usePlatformIncidents, usePlatformMutations
+  }
+  class "/admin/transactions" as admtx <<page>> {
+    hooks: usePlatformTransactions
+  }
+}
+
+package "Data layer (lib/)" as G_lib #FFFDE7 {
+  class "lib/hooks/useQueries.ts" as uq <<TanStack Query hooks>> {
+    query keys under ['hcms', ...]
+    use* queries + use*Mutations (invalidate on success)
+  }
+  class "lib/providers/api.ts" as apits <<ApiDataProvider + axios>> {
+    axios.create({ baseURL: NEXT_PUBLIC_API_URL, withCredentials: true, timeout 15 s })
+    request: Bearer from useAuth.token (memory)
+    response: 401 -> logout('unauthorized'), SUBSCRIPTION_EXPIRED handling,
+      429 / error toasts
+  }
+  class "lib/hooks/useAuth.ts" as ua <<Zustand + persist>>
+  class "lib/hooks/usePermissions.ts" as up <<route + model checks>>
+  class "lib/hooks/useSessionGuard.ts" as usg <<idle / expiry / cross-tab>>
+  class "lib/hooks/useSupportSession.ts" as uss <<support session>>
+  class "lib/auth/session.ts" as sess <<logout teardown>>
+}
+
+root --> home
+root --> privacy
+root --> login
+root --> signup
+root --> forgot
+root --> reset
+root --> appshell
+root --> adminshell
+appshell --> dash
+appshell --> appts
+appshell --> patients
+appshell --> patnew
+appshell --> patdetail
+appshell --> visnew
+appshell --> visedit
+appshell --> visprint
+appshell --> rx
+appshell --> fu
+appshell --> ipd
+appshell --> ipddetail
+appshell --> ipdvisit
+appshell --> ipdprint
+appshell --> meds
+appshell --> reports
+appshell --> settings
+appshell --> staff
+adminshell --> adm
+adminshell --> admorg
+adminshell --> admana
+adminshell --> admann
+adminshell --> admaud
+adminshell --> adminc
+adminshell --> admtx
+
+appshell ..> up
+appshell ..> usg
+adminshell ..> up
+adminshell ..> usg
+uq ..> apits
+apits ..> sess : logout()
+uss ..> sess
+admorg ..> uss
+login ..> uq
+
+note bottom of appshell
+  [brackets] = model checked by usePermissions.canAccessRoute(); SUPER_ADMIN sees everything.
+  Nested routes match by prefix (e.g. /patients/new -> PATIENTS, /visits/* -> VISITS).
+  /dashboard, /settings, /staff (and /subscription, which has no page) are SUPER_ADMIN only.
+  The sidebar links to /visits/new; there is no /visits index page.
+end note
+
+note top of adminshell
+  Both shells render LoadingScreen unless isAuthenticated AND an in-memory token
+  exists and is not expired (AppShell.tsx:308/368, AdminShell.tsx:44/58).
+  The token is not persisted (useAuth partialize), so see frontend-state.puml.
+end note
+
+@enduml
