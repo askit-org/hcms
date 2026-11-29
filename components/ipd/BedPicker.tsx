@@ -52,11 +52,25 @@ export default function BedPicker({ settings, active, currentAdmissionId, value,
                   aria-checked={selected}
                   disabled={taken || isCurrent}
                   className={`${styles.pickBed} ${selected ? styles.pickBedOn : ''}`}
+                  style={{
+                    borderColor: taken ? 'rgba(239, 68, 68, 0.35)' : !isCurrent ? 'rgba(16, 185, 129, 0.25)' : undefined,
+                    background: taken ? 'rgba(239, 68, 68, 0.06)' : undefined,
+                  }}
                   onClick={() => onChange({ label, dailyRate: option.dailyRate })}
                   title={taken ? `Occupied by ${holder?.patient?.name || 'another patient'}` : label}
                 >
-                  <span className={styles.pickBedNo}>{bed.bedNumber}</span>
-                  <span className={styles.pickBedSub}>{isCurrent ? 'Current bed' : taken ? 'Occupied' : 'Free'}</span>
+                  <span className={styles.pickBedNo} style={{ color: taken ? 'var(--red, #ef4444)' : undefined }}>
+                    {bed.bedNumber}
+                  </span>
+                  <span
+                    className={styles.pickBedSub}
+                    style={{
+                      color: taken ? 'var(--red, #ef4444)' : !isCurrent ? 'var(--green, #10b981)' : undefined,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {isCurrent ? 'Current bed' : taken ? 'Occupied' : 'Available'}
+                  </span>
                 </button>
               );
             })}
