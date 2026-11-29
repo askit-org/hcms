@@ -172,14 +172,7 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
     setNewCustomBedsInput('');
     setManualBedsList([]);
     setShowAddForm(false);
-
-    try {
-      await updateSettings.mutateAsync({ ipdRooms: updated });
-      toast(`Added "${newWard.name}" with ${generatedBeds.length} bed(s) and saved to database!`, 'success');
-      if (onSaved) onSaved();
-    } catch (err) {
-      toast(`Added "${newWard.name}". Click "Save Changes" to persist.`, 'info');
-    }
+    toast(`Added "${newWard.name}" with ${generatedBeds.length} bed(s). Click "Save Changes" to apply.`, 'info');
   };
 
   // Save all rooms to database
@@ -188,7 +181,7 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
   };
 
   // Add a bed to an existing room
-  const handleAddBedToExistingRoom = async (roomIndex: number) => {
+  const handleAddBedToExistingRoom = (roomIndex: number) => {
     const targetRoom = rooms[roomIndex];
     const prefix = targetRoom.roomCode?.trim() || 'BED';
     const nextNum = (targetRoom.beds?.length || 0) + 1;
@@ -209,18 +202,11 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
 
     const updated = rooms.map((r, idx) => (idx === roomIndex ? { ...r, beds: [...(r.beds || []), newBed] } : r));
     setRooms(updated);
-
-    try {
-      await updateSettings.mutateAsync({ ipdRooms: updated });
-      toast(`Bed ${trimmed} added and saved.`, 'success');
-      if (onSaved) onSaved();
-    } catch (err) {
-      toast(`Bed ${trimmed} added. Remember to save changes.`, 'info');
-    }
+    toast(`Bed ${trimmed} added. Click "Save Changes" to apply.`, 'info');
   };
 
   // Auto-set bed count for an existing room
-  const handleAutoSetExistingBeds = async (roomIndex: number) => {
+  const handleAutoSetExistingBeds = (roomIndex: number) => {
     const targetRoom = rooms[roomIndex];
     const currentCount = targetRoom.beds?.length || 0;
     const countStr = prompt(`How many total beds are in "${targetRoom.name}"?`, `${currentCount || 4}`);
@@ -246,14 +232,7 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
 
     const updated = rooms.map((r, idx) => (idx === roomIndex ? { ...r, beds: updatedBeds } : r));
     setRooms(updated);
-
-    try {
-      await updateSettings.mutateAsync({ ipdRooms: updated });
-      toast(`Set and saved ${count} beds for ${targetRoom.name}.`, 'success');
-      if (onSaved) onSaved();
-    } catch (err) {
-      toast(`Set ${count} beds. Remember to click Save Changes.`, 'info');
-    }
+    toast(`Set ${count} beds for ${targetRoom.name}. Click "Save Changes" to apply.`, 'info');
   };
 
   // Immediately delete a room and persist changes to database

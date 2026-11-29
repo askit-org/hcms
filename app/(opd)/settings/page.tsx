@@ -247,8 +247,8 @@ export default function SettingsPage() {
   const currentPasswordRef = useRef(currentPassword);
   currentPasswordRef.current = currentPassword;
 
-  // Add custom service with immediate auto-save
-  const handleAddCustomService = async () => {
+  // Add custom service to local list (manual save required)
+  const handleAddCustomService = () => {
     const name = newCustomName.trim();
     const price = parseFloat(newCustomPrice) || 0;
     if (!name) {
@@ -260,50 +260,24 @@ export default function SettingsPage() {
       name,
       defaultPrice: price,
     };
-    const updatedCustomServices = [...billingForm.customServices, newService];
-    const updatedBilling = {
-      ...billingForm,
-      customServices: updatedCustomServices,
-    };
-    setBillingForm(updatedBilling);
+    setBillingForm(b => ({
+      ...b,
+      customServices: [...b.customServices, newService],
+    }));
     setNewCustomName('');
     setNewCustomPrice('');
-
-    try {
-      await updateSettings.mutateAsync({
-        consultationFee: Number(updatedBilling.consultationFee) || 0,
-        followUpFee: Number(updatedBilling.followUpFee) || 0,
-        upiId: updatedBilling.upiId.trim() || undefined,
-        serviceRates: updatedBilling.serviceRates,
-        customServices: updatedCustomServices,
-      });
-      toast(`Added and saved procedure: ${name} (₹${price})`, 'success');
-    } catch (err: any) {
-      toast(`Added "${name}". Click Save to persist.`, 'info');
-    }
+    toast(`Added "${name}" (₹${price}) to list. Click Save Billing Settings to persist.`, 'info');
   };
 
-  // Remove custom service with immediate auto-save
-  const handleRemoveCustomService = async (idx: number) => {
+  // Remove custom service from local list (manual save required)
+  const handleRemoveCustomService = (idx: number) => {
     const removed = billingForm.customServices[idx];
-    const updatedCustomServices = billingForm.customServices.filter((_, i) => i !== idx);
-    const updatedBilling = {
-      ...billingForm,
-      customServices: updatedCustomServices,
-    };
-    setBillingForm(updatedBilling);
-
-    try {
-      await updateSettings.mutateAsync({
-        consultationFee: Number(updatedBilling.consultationFee) || 0,
-        followUpFee: Number(updatedBilling.followUpFee) || 0,
-        upiId: updatedBilling.upiId.trim() || undefined,
-        serviceRates: updatedBilling.serviceRates,
-        customServices: updatedCustomServices,
-      });
-      toast(`Removed procedure "${removed?.name || ''}" and updated settings.`, 'info');
-    } catch (err: any) {
-      toast(`Removed procedure locally. Click Save to persist.`, 'info');
+    setBillingForm(b => ({
+      ...b,
+      customServices: b.customServices.filter((_, i) => i !== idx),
+    }));
+    if (removed?.name) {
+      toast(`Removed "${removed.name}". Click Save Billing Settings to persist.`, 'info');
     }
   };
 
@@ -311,14 +285,21 @@ export default function SettingsPage() {
   const handleSaveBillingSettings = async () => {
     setIsSavingBilling(true);
     try {
+      const sanitizedCustomServices = (billingForm.customServices || []).map((cs, idx) => ({
+        id: cs.id || `cs-${Date.now()}-${idx}`,
+        name: (cs.name || '').trim(),
+        defaultPrice: Number(cs.defaultPrice ?? (cs as any).price) || 0,
+        category: cs.category || undefined,
+      }));
+
       await updateSettings.mutateAsync({
         consultationFee: Number(billingForm.consultationFee) || 0,
         followUpFee: Number(billingForm.followUpFee) || 0,
-        upiId: billingForm.upiId.trim() || undefined,
+        upiId: (billingForm.upiId || '').trim() || undefined,
         serviceRates: billingForm.serviceRates,
-        customServices: billingForm.customServices,
+        customServices: sanitizedCustomServices,
       });
-      toast('Billing & default service charges saved successfully!', 'success');
+      toast('Billing settings and custom procedures saved successfully!', 'success');
     } catch (err: any) {
       toast(getErrorMessage(err, 'Failed to update billing settings'), 'error');
     } finally {
@@ -326,19 +307,26 @@ export default function SettingsPage() {
     }
   };
 
-  // Master Save All Dirty Settings function
+  // Master Save All Dirty Settings function (used by leave modal and floating bar)
   const saveAllDirtySettings = async (): Promise<boolean> => {
     setIsSavingAll(true);
     let ok = true;
 
     if (isBillingDirtyRef.current) {
       try {
+        const sanitizedCustomServices = (billingFormRef.current.customServices || []).map((cs, idx) => ({
+          id: cs.id || `cs-${Date.now()}-${idx}`,
+          name: (cs.name || '').trim(),
+          defaultPrice: Number(cs.defaultPrice ?? (cs as any).price) || 0,
+          category: cs.category || undefined,
+        }));
+
         await updateSettings.mutateAsync({
           consultationFee: Number(billingFormRef.current.consultationFee) || 0,
           followUpFee: Number(billingFormRef.current.followUpFee) || 0,
-          upiId: billingFormRef.current.upiId.trim() || undefined,
+          upiId: (billingFormRef.current.upiId || '').trim() || undefined,
           serviceRates: billingFormRef.current.serviceRates,
-          customServices: billingFormRef.current.customServices,
+          customServices: sanitizedCustomServices,
         });
       } catch (err: any) {
         toast(getErrorMessage(err, 'Failed to save billing settings'), 'error');
@@ -405,34 +393,10 @@ export default function SettingsPage() {
     toast('Unsaved changes discarded', 'info');
   };
 
-  // Tab switch / blur auto-save handler
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && isDirtyRef.current) {
-        saveAllDirtySettings();
-      }
-    };
-
-    const handleWindowBlur = () => {
-      if (isDirtyRef.current) {
-        saveAllDirtySettings();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
-    };
-  }, []);
-
-  // Browser tab/window close warning
+  // Browser tab/window close warning (prompts user to save, NO auto-save)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (isDirtyRef.current) {
-        saveAllDirtySettings();
         e.preventDefault();
         e.returnValue = 'You have unsaved changes in Settings. Do you want to leave without saving?';
         return e.returnValue;
