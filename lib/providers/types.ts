@@ -547,6 +547,9 @@ export interface DischargeIpdInput {
   finalPayment?: number;
   paymentMethod?: IpdPaymentMethod;
   paymentReference?: string;
+  refundAmount?: number;
+  refundMethod?: IpdPaymentMethod;
+  refundReference?: string;
 }
 
 // ─── Billing Module Types ─────────────────────────────────────────

@@ -258,9 +258,15 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
     }
   }
 
-  // 4. Advance deposit
+  // 4. Advance deposit & recorded payments (avoid double-counting when payments[] already holds ADVANCE)
+  const rawPayments = admission.payments || [];
+  const hasAdvanceEntry = rawPayments.some((p) => !p.voidedAt && p.type === 'ADVANCE');
   const advance = Number(admission.advancePaid || 0);
-  if (advance > 0) {
+  let paidIn = 0;
+  let refundedTotal = 0;
+
+  if (advance > 0 && !hasAdvanceEntry) {
+    paidIn += advance;
     lines.push({
       id: 'adv-deposit',
       date: admission.admissionDate,
@@ -272,32 +278,31 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
     });
   }
 
-  // 5. Recorded payments
-  let paymentsTotal = advance;
-  for (const pay of admission.payments || []) {
+  // 5. Recorded payments & refunds
+  for (const pay of rawPayments) {
     if (!pay.voidedAt) {
       const amt = Number(pay.amount) || 0;
       if (pay.type === 'REFUND') {
-        paymentsTotal -= amt;
+        refundedTotal += amt;
         lines.push({
           id: pay.id,
           refId: pay.id,
           date: pay.receivedAt,
           kind: 'REFUND',
           category: 'REFUND',
-          description: `Refund (${pay.method})${pay.receiptNumber ? ` · #${pay.receiptNumber}` : ''}`,
+          description: `Refund (${pay.method})${pay.receiptNumber ? ` · #${pay.receiptNumber}` : ''}${pay.note ? ` · ${pay.note}` : ''}`,
           debit: amt,
           credit: 0,
         });
       } else {
-        paymentsTotal += amt;
+        paidIn += amt;
         lines.push({
           id: pay.id,
           refId: pay.id,
           date: pay.receivedAt,
           kind: 'PAYMENT',
           category: pay.type || 'PAYMENT',
-          description: `Payment (${pay.method})${pay.receiptNumber ? ` · #${pay.receiptNumber}` : ''}${pay.reference ? ` · Ref: ${pay.reference}` : ''}`,
+          description: `${pay.type === 'ADVANCE' ? 'Advance deposit' : 'Payment'} (${pay.method})${pay.receiptNumber ? ` · #${pay.receiptNumber}` : ''}${pay.reference ? ` · Ref: ${pay.reference}` : ''}`,
           debit: 0,
           credit: amt,
         });
@@ -305,21 +310,25 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
     }
   }
 
+  // Legacy v1 fallback when there are no payment objects
+  if (rawPayments.length === 0 && advance === 0 && Number(admission.totalPaid || 0) > 0) {
+    paidIn = Number(admission.totalPaid || 0);
+  }
+
   // Totals calculations
-  const grossCharges = isDischarged && Number(admission.cumulativeCharges || 0) > 0
+  const isLegacyV1 = (admission.ledgerVersion ?? 2) < 2 && rawPayments.length === 0 && !(admission.bedHistory?.length);
+  const grossCharges = isLegacyV1 && Number(admission.cumulativeCharges || 0) > 0
     ? Number(admission.cumulativeCharges)
     : roomCharges + serviceCharges + otherCharges;
-  const discount = Number(admission.discount || 0);
+  const discount = Math.min(Number(admission.discount || 0), grossCharges);
   const netCharges = Math.max(0, grossCharges - discount);
-  const netPaid = Math.max(0, isDischarged ? Number(admission.totalPaid || paymentsTotal) : Math.max(Number(admission.totalPaid || 0), paymentsTotal));
-  const balanceDue = isDischarged && admission.balanceDue !== undefined && admission.balanceDue !== null
-    ? Number(admission.balanceDue)
-    : Math.max(0, netCharges - netPaid);
+  const netPaid = Math.max(0, paidIn - refundedTotal);
+  const balanceDue = Math.max(0, netCharges - netPaid);
   const refundDue = Math.max(0, netPaid - netCharges);
 
   return {
-    version: 1,
-    isLegacy: false,
+    version: admission.ledgerVersion ?? 2,
+    isLegacy: isLegacyV1,
     lines,
     billableDays,
     roomCharges,
@@ -328,8 +337,8 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
     grossCharges,
     discount,
     netCharges,
-    paid: netPaid,
-    refunded: 0,
+    paid: paidIn,
+    refunded: refundedTotal,
     netPaid,
     balanceDue,
     refundDue,

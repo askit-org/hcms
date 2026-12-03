@@ -198,7 +198,15 @@ export default function DashboardPage() {
       const admDate = (adm.admissionDate || adm.createdAt || "").slice(0, 10);
       const disDate = adm.dischargeDate ? adm.dischargeDate.slice(0, 10) : null;
       if (admDate >= monthStartISO || (disDate && disDate >= monthStartISO)) {
-        ipdPaid += Number(adm.totalPaid) || 0;
+        const netPaid = Number(adm.totalPaid) || 0;
+        const gross = Number(adm.cumulativeCharges || 0);
+        const disc = Number(adm.discount || 0);
+        // Never count excess unrefunded advance deposit as earned revenue after discharge
+        const earned =
+          adm.status === "DISCHARGED" && gross > 0
+            ? Math.min(netPaid, Math.max(0, gross - disc))
+            : netPaid;
+        ipdPaid += earned;
       }
     });
 

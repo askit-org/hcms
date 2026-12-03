@@ -46,7 +46,7 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   }, [admission?.dischargeMedications]);
 
   // Stay days calculation (hook must be called before any early return)
-  const stayDays = useMemo(() => (admission ? ledgerOf(admission).billableDays : 1), [admission]);
+  const stayDays = useMemo(() => (admission ? ledgerOf(admission, settings).billableDays : 1), [admission, settings]);
 
   // Bed daily rate resolution (hook must be called before any early return)
   const dailyBedRate = useMemo(() => {
@@ -82,13 +82,16 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   const age = patient.age || (patient.dob ? new Date().getFullYear() - new Date(patient.dob).getFullYear() : '');
   const isDischarged = admission.status === 'DISCHARGED';
 
-  // All amounts come from the server-computed ledger so print, bill and screen always agree.
-  const ledger = ledgerOf(admission);
+  // All amounts come from the ledger so print, bill and screen always agree.
+  const ledger = ledgerOf(admission, settings);
   const bedChargesTotal = ledger.roomCharges;
   const subtotal = ledger.grossCharges;
   const discount = ledger.discount;
+  const totalReceived = ledger.paid;
+  const totalRefunded = ledger.refunded;
   const totalPaid = ledger.netPaid;
   const balanceDue = ledger.balanceDue;
+  const refundDue = ledger.refundDue;
   const discPercent = subtotal > 0 ? Math.round((discount / subtotal) * 100) : 0;
 
   // WhatsApp formatted statement share
@@ -101,15 +104,24 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
     if (admission.dayWiseLogs && admission.dayWiseLogs.length > 0) {
       dayLogsSummary += '\n' + admission.dayWiseLogs
         .map(
-          (d) =>
-            `• *Day ${d.dayNumber}* (${new Date(d.date).toLocaleDateString('en-IN')}): ₹${d.dailyCharges} - ${
-              d.procedures?.map((p) => p.name).join(', ') || d.doctorNotes || 'Routine Care'
-            }`
+          (d) => {
+            const procs = d.rounds && d.rounds.length > 0
+              ? d.rounds.flatMap((r) => r.procedures || [])
+              : (d.procedures || []);
+            const dayTotal = procs.length > 0
+              ? procs.reduce((s, p) => s + (Number(p.totalPrice) || (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)), 0)
+              : Number(d.dailyCharges || 0);
+            return `• *Day ${d.dayNumber}* (${new Date(d.date).toLocaleDateString('en-IN')}): ₹${dayTotal} - ${
+              procs.map((p) => p.name).join(', ') || d.doctorNotes || 'Routine Care'
+            }`;
+          }
         )
         .join('\n');
     }
 
     const discountText = discount > 0 ? `• Discount Given: -₹${discount} (${discPercent}% off)\n` : '';
+    const refundText = totalRefunded > 0 ? `*Advance Refunded to Patient:* -₹${totalRefunded}\n` : '';
+    const refundDueText = refundDue > 0 ? `*Refund Due to Patient:* ₹${refundDue}\n` : '';
 
     const billSection =
       viewMode !== 'summary'
@@ -120,8 +132,8 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
           }\n\n*Day-wise Charges:*\n${dayLogsSummary ? dayLogsSummary + '\n' : ''}----------------------------------\n• Subtotal Charges: ₹${subtotal}\n${discountText}*Net Payable:* ₹${Math.max(
             0,
             subtotal - discount
-          )}\n*Total Paid:* ₹${totalPaid}\n*Balance Due:* ₹${balanceDue}\n*Status:* ${
-            balanceDue === 0 ? 'SETTLED' : 'DUE PENDING'
+          )}\n*Advance / Payments Received:* ₹${totalReceived}\n${refundText}*Net Paid Against Bill:* ₹${totalPaid}\n${refundDueText}*Balance Due:* ₹${balanceDue}\n*Status:* ${
+            refundDue > 0 ? 'REFUND PENDING' : balanceDue === 0 ? 'SETTLED' : 'DUE PENDING'
           }\n----------------------------------\n\n`
         : '';
 
@@ -687,44 +699,60 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                       </tr>
 
                       {admission.dayWiseLogs && admission.dayWiseLogs.length > 0 ? (
-                        admission.dayWiseLogs.map((log, idx) => (
-                          <tr
-                            key={idx}
-                            style={{
-                              borderBottom: '1px solid #e2e8f0',
-                              background: idx % 2 === 0 ? '#ffffff' : '#f8fafc',
-                            }}
-                          >
-                            <td style={{ padding: '8px 10px', fontWeight: 700, textAlign: 'center', color: '#0d9488' }}>
-                              Day {log.dayNumber}
-                            </td>
-                            <td style={{ padding: '8px 10px', color: '#475569', fontSize: '0.8rem' }}>
-                              {new Date(log.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                            </td>
-                            <td style={{ padding: '8px 10px' }}>
-                              {log.doctorNotes && (
-                                <div style={{ fontWeight: 600, color: '#0f172a' }}>{log.doctorNotes}</div>
-                              )}
-                              {log.procedures && log.procedures.length > 0 && (
-                                <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
-                                  Procedures:{' '}
-                                  {log.procedures.map((p) => `${p.name} (Qty: ${p.quantity} · ₹${p.totalPrice})`).join(', ')}
-                                </div>
-                              )}
-                              {log.medicinesAdministered && (
-                                <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>
-                                  Meds: {log.medicinesAdministered}
-                                </div>
-                              )}
-                              {!log.doctorNotes && (!log.procedures || log.procedures.length === 0) && (
-                                <span style={{ color: '#94a3b8' }}>Routine Bed & Nursing Care</span>
-                              )}
-                            </td>
-                            <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600 }}>
-                              ₹{log.dailyCharges}
-                            </td>
-                          </tr>
-                        ))
+                        admission.dayWiseLogs.map((log, idx) => {
+                          const rowProcs =
+                            log.rounds && log.rounds.length > 0
+                              ? log.rounds.flatMap((r) => r.procedures || [])
+                              : (log.procedures || []);
+                          const rowCharge =
+                            rowProcs.length > 0
+                              ? rowProcs.reduce(
+                                  (sum, p) =>
+                                    sum +
+                                    (Number(p.totalPrice) ||
+                                      (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)),
+                                  0
+                                )
+                              : Number(log.dailyCharges || 0);
+                          return (
+                            <tr
+                              key={idx}
+                              style={{
+                                borderBottom: '1px solid #e2e8f0',
+                                background: idx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                              }}
+                            >
+                              <td style={{ padding: '8px 10px', fontWeight: 700, textAlign: 'center', color: '#0d9488' }}>
+                                Day {log.dayNumber}
+                              </td>
+                              <td style={{ padding: '8px 10px', color: '#475569', fontSize: '0.8rem' }}>
+                                {new Date(log.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                              </td>
+                              <td style={{ padding: '8px 10px' }}>
+                                {log.doctorNotes && (
+                                  <div style={{ fontWeight: 600, color: '#0f172a' }}>{log.doctorNotes}</div>
+                                )}
+                                {rowProcs.length > 0 && (
+                                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                                    Procedures:{' '}
+                                    {rowProcs.map((p) => `${p.name} (Qty: ${p.quantity || 1} · ₹${p.totalPrice || (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)})`).join(', ')}
+                                  </div>
+                                )}
+                                {log.medicinesAdministered && (
+                                  <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>
+                                    Meds: {log.medicinesAdministered}
+                                  </div>
+                                )}
+                                {!log.doctorNotes && rowProcs.length === 0 && (
+                                  <span style={{ color: '#94a3b8' }}>Routine Bed & Nursing Care</span>
+                                )}
+                              </td>
+                              <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600 }}>
+                                ₹{rowCharge}
+                              </td>
+                            </tr>
+                          );
+                        })
                       ) : (
                         <tr>
                           <td colSpan={4} style={{ padding: 14, textAlign: 'center', color: '#94a3b8' }}>
@@ -736,9 +764,65 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                   </table>
                 </div>
 
-                {/* Financial Summary Calculation Table */}
-                <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
-                  <div style={{ width: '320px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: 12 }}>
+                {/* Financial Summary & Deposit/Refund Reconciliation */}
+                <div style={{ marginTop: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+                  {/* Payment & Deposit Refund Breakdown Table */}
+                  {((admission.payments || []).some((p) => !p.voidedAt) || Number(admission.advancePaid || 0) > 0) && (
+                    <div style={{ flex: '1 1 300px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0d9488', textTransform: 'uppercase', marginBottom: 6 }}>
+                        Payment &amp; Deposit Refund Details
+                      </div>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                        <tbody>
+                          {(admission.payments || []).filter((p) => !p.voidedAt).length > 0 ? (
+                            (admission.payments || [])
+                              .filter((p) => !p.voidedAt)
+                              .map((p, idx) => {
+                                const isRefund = p.type === 'REFUND';
+                                return (
+                                  <tr key={p.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    <td style={{ padding: '4px 0', color: '#475569' }}>
+                                      {new Date(p.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                                    </td>
+                                    <td style={{ padding: '4px 6px', color: '#0f172a', fontWeight: 600 }}>
+                                      {p.type === 'ADVANCE'
+                                        ? 'Advance Deposit'
+                                        : isRefund
+                                        ? 'Advance Refunded'
+                                        : 'Payment'}{' '}
+                                      ({p.method})
+                                      {p.receiptNumber ? ` · #${p.receiptNumber}` : ''}
+                                    </td>
+                                    <td
+                                      style={{
+                                        padding: '4px 0',
+                                        textAlign: 'right',
+                                        fontWeight: 700,
+                                        color: isRefund ? '#dc2626' : '#16a34a',
+                                      }}
+                                    >
+                                      {isRefund ? `-₹${p.amount}` : `+₹${p.amount}`}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                          ) : (
+                            <tr>
+                              <td style={{ padding: '4px 0', color: '#475569' }}>
+                                {new Date(admission.admissionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                              </td>
+                              <td style={{ padding: '4px 6px', color: '#0f172a', fontWeight: 600 }}>Advance Deposit</td>
+                              <td style={{ padding: '4px 0', textAlign: 'right', fontWeight: 700, color: '#16a34a' }}>
+                                +₹{admission.advancePaid}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  <div style={{ width: '340px', marginLeft: 'auto', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: 12 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem' }}>
                       <span style={{ color: '#475569' }}>Total Running Charges:</span>
                       <strong style={{ color: '#0f172a' }}>₹{subtotal}</strong>
@@ -768,23 +852,53 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem' }}>
-                      <span style={{ color: '#475569' }}>Total Amount Paid:</span>
-                      <strong style={{ color: '#16a34a' }}>₹{totalPaid}</strong>
+                      <span style={{ color: '#475569' }}>Advance &amp; Payments Received:</span>
+                      <strong style={{ color: '#16a34a' }}>₹{totalReceived}</strong>
                     </div>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        padding: '6px 0',
-                        fontSize: '0.92rem',
-                        fontWeight: 700,
-                        color: balanceDue > 0 ? '#dc2626' : '#16a34a',
-                      }}
-                    >
-                      <span>Balance Due:</span>
-                      <span>₹{balanceDue} {balanceDue === 0 ? '(SETTLED)' : ''}</span>
-                    </div>
+                    {totalRefunded > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem', color: '#dc2626' }}>
+                        <span>Advance Refunded to Patient:</span>
+                        <strong>-₹{totalRefunded}</strong>
+                      </div>
+                    )}
+
+                    {totalRefunded > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem', borderTop: '1px dashed #cbd5e1', marginTop: 2 }}>
+                        <span style={{ color: '#334155', fontWeight: 600 }}>Net Retained Against Bill:</span>
+                        <strong style={{ color: '#0f172a' }}>₹{totalPaid}</strong>
+                      </div>
+                    )}
+
+                    {refundDue > 0 ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '6px 0',
+                          fontSize: '0.92rem',
+                          fontWeight: 700,
+                          color: '#d97706',
+                        }}
+                      >
+                        <span>Excess Deposit Pending Refund:</span>
+                        <span>₹{refundDue}</span>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '6px 0',
+                          fontSize: '0.92rem',
+                          fontWeight: 700,
+                          color: balanceDue > 0 ? '#dc2626' : '#16a34a',
+                        }}
+                      >
+                        <span>Balance Due:</span>
+                        <span>₹{balanceDue} {balanceDue === 0 ? '(SETTLED)' : ''}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
