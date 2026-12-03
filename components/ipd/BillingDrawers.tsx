@@ -26,7 +26,6 @@ import InstructionPicker from '@/components/InstructionPicker';
 import { parseDoseToWords } from '@/lib/medicationInstructions';
 import { fmtDate, inr, ledgerOf, localDateKey, PAYMENT_METHODS, stayDates, stayDayOf, toLocalInput } from './format';
 import {
-  useBillingMutations,
   useIpdMutations,
   useMedicines,
   useMedicineMutations,
@@ -42,8 +41,6 @@ import { getDayRounds } from '@/lib/utils/ipd';
 import { getAvailableClinicServices } from '@/lib/utils/services';
 import type {
   AddIpdDayLogInput,
-  Bill,
-  CreateBillItemInput,
   DischargeIpdInput,
   IpdAdmission,
   IpdLedgerLine,
@@ -58,11 +55,13 @@ export function PaymentDrawer({
   onClose,
   admission,
   initialMethod = 'CASH',
+  initialType,
 }: {
   open: boolean;
   onClose: () => void;
   admission: IpdAdmission;
   initialMethod?: IpdPaymentMethod;
+  initialType?: 'PAYMENT' | 'REFUND';
 }) {
   const [mounted, setMounted] = useState(false);
   const { data: settings } = useSettings();
@@ -71,8 +70,11 @@ export function PaymentDrawer({
   const { update: updateSettings } = useSettingsMutations();
   const ledger = ledgerOf(admission, settings);
 
+  const isRefundMode = initialType === 'REFUND' || (!initialType && ledger.balanceDue === 0 && ledger.refundDue > 0);
+
   const [settlementType, setSettlementType] = useState<'FULL' | 'PARTIAL' | 'UNPAID'>('FULL');
   const [customPaidAmount, setCustomPaidAmount] = useState<string>('');
+  const [refundAmountInput, setRefundAmountInput] = useState<string>('');
   const [method, setMethod] = useState<IpdPaymentMethod>(initialMethod);
   const [reference, setReference] = useState('');
   const [error, setError] = useState('');
@@ -88,6 +90,7 @@ export function PaymentDrawer({
       setCustomPaidAmount(
         ledger.balanceDue > 0 ? String(Math.floor(ledger.balanceDue / 2)) : '0'
       );
+      setRefundAmountInput(ledger.refundDue > 0 ? String(ledger.refundDue) : '0');
       setMethod(initialMethod);
       setReference('');
       setError('');
@@ -97,7 +100,7 @@ export function PaymentDrawer({
     return () => {
       document.body.style.overflow = '';
     };
-  }, [open, ledger.balanceDue, initialMethod]);
+  }, [open, ledger.balanceDue, ledger.refundDue, initialMethod]);
 
   const paidAmount = useMemo(() => {
     if (settlementType === 'FULL') return ledger.balanceDue;
@@ -105,6 +108,11 @@ export function PaymentDrawer({
     const custom = parseFloat(customPaidAmount);
     return isNaN(custom) ? 0 : Math.min(ledger.balanceDue, Math.max(0, custom));
   }, [settlementType, ledger.balanceDue, customPaidAmount]);
+
+  const refundAmount = useMemo(() => {
+    const val = parseFloat(refundAmountInput);
+    return isNaN(val) ? 0 : Math.min(ledger.refundDue, Math.max(0, val));
+  }, [refundAmountInput, ledger.refundDue]);
 
   const projectedBalance = useMemo(() => {
     return Math.max(0, ledger.balanceDue - paidAmount);
@@ -114,6 +122,31 @@ export function PaymentDrawer({
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+
+    if (isRefundMode) {
+      if (refundAmount <= 0 || refundAmount > ledger.refundDue) {
+        return setError(`Enter a valid refund amount between ₹1 and ${inr(ledger.refundDue)}.`);
+      }
+      setError('');
+      try {
+        await recordPayment.mutateAsync({
+          id: admission.id,
+          input: {
+            type: 'REFUND',
+            amount: refundAmount,
+            method,
+            reference: reference.trim() || undefined,
+            note: reference.trim() || 'Excess advance deposit refunded to patient',
+          },
+        });
+        toast(`Advance refund of ${inr(refundAmount)} recorded via ${method}!`, 'success');
+        onClose();
+      } catch (err) {
+        toast(getErrorMessage(err, 'Could not record the refund.'), 'error');
+      }
+      return;
+    }
+
     if (settlementType === 'PARTIAL' && paidAmount <= 0) {
       return setError('Please enter a valid partial amount to pay now, or choose "No Payment (Due)".');
     }
@@ -220,7 +253,7 @@ export function PaymentDrawer({
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>
-                  Payment Settlement &amp; Billing
+                  {isRefundMode ? 'Refund Excess Advance Deposit' : 'Payment Settlement & Billing'}
                 </h3>
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                   Admission #{admission.admissionNumber} · {admission.patient?.name || admission.patientId} · Bed {admission.bedOrRoom}
@@ -247,7 +280,7 @@ export function PaymentDrawer({
 
           {/* Body */}
           <form onSubmit={handleSave} style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Outstanding Balance Highlight Card */}
+            {/* Outstanding Balance / Refund Highlight Card */}
             <div
               style={{
                 background: 'var(--surface-1)',
@@ -259,26 +292,83 @@ export function PaymentDrawer({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-                    Current Balance Due
+                    {isRefundMode ? 'Excess Deposit Available to Return' : 'Current Balance Due'}
                   </div>
                   <div
                     style={{
                       fontSize: '1.45rem',
                       fontWeight: 800,
-                      color: ledger.balanceDue > 0 ? '#ef4444' : '#10b981',
+                      color: isRefundMode ? '#f59e0b' : ledger.balanceDue > 0 ? '#ef4444' : '#10b981',
                       marginTop: 2,
                     }}
                   >
-                    {inr(ledger.balanceDue)}
+                    {isRefundMode ? inr(ledger.refundDue) : inr(ledger.balanceDue)}
                   </div>
                 </div>
 
                 <div style={{ textAlign: 'right', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  <div>Gross Charges: <strong>{inr(ledger.grossCharges)}</strong></div>
-                  <div>Advance / Paid: <strong style={{ color: '#10b981' }}>{inr(ledger.netPaid)}</strong></div>
+                  <div>Net Bill: <strong>{inr(ledger.netCharges)}</strong></div>
+                  <div>Total Paid: <strong style={{ color: '#10b981' }}>{inr(ledger.paid)}</strong></div>
+                  {ledger.refunded > 0 && (
+                    <div>Refunded: <strong style={{ color: '#ef4444' }}>−{inr(ledger.refunded)}</strong></div>
+                  )}
                 </div>
               </div>
             </div>
+
+            {/* Refund Mode vs Payment Mode */}
+            {isRefundMode ? (
+              <>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="refund-amt" style={{ fontWeight: 600 }}>
+                    Amount to Return to Patient (₹)
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      id="refund-amt"
+                      type="number"
+                      min="1"
+                      max={ledger.refundDue}
+                      step="any"
+                      className="form-input"
+                      value={refundAmountInput}
+                      onChange={(e) => setRefundAmountInput(e.target.value)}
+                      style={{ fontWeight: 700, fontSize: '1rem' }}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setRefundAmountInput(String(ledger.refundDue))}
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      Full ({inr(ledger.refundDue)})
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                    Returned deposit reduces the held advance on the bill and is never added to clinic earnings.
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label" style={{ fontWeight: 600, marginBottom: 8, display: 'block' }}>
+                    Refund Method
+                  </label>
+                  <select
+                    className="form-select form-input"
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as IpdPaymentMethod)}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <>
 
             {/* Payment Mode (OPD-aligned: Cash vs UPI) */}
             <div>
@@ -554,16 +644,18 @@ export function PaymentDrawer({
                 <span>Remaining Due: {inr(projectedBalance)}</span>
               </div>
             </div>
+              </>
+            )}
 
             {/* Reference or Notes */}
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label" htmlFor="pay-ref" style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Payment Reference / Remarks (Optional)
+                {isRefundMode ? 'Refund Note / Reference (Optional)' : 'Payment Reference / Remarks (Optional)'}
               </label>
               <input
                 id="pay-ref"
                 className="form-input"
-                placeholder="UPI UTR number, transaction ID, or cashier note"
+                placeholder={isRefundMode ? 'e.g. Returned excess deposit in cash at billing desk' : 'UPI UTR number, transaction ID, or cashier note'}
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 style={{ height: 36, fontSize: '0.85rem' }}
@@ -604,6 +696,8 @@ export function PaymentDrawer({
                 <span>
                   {recordPayment.isPending
                     ? 'Recording…'
+                    : isRefundMode
+                    ? `Confirm Refund (${inr(refundAmount)})`
                     : settlementType === 'UNPAID'
                     ? 'Save as Pending Due'
                     : `Confirm Payment (${inr(paidAmount)})`}
@@ -1904,8 +1998,7 @@ export function DischargeModal({
   const [mounted, setMounted] = useState(false);
   const { data: settings } = useSettings();
   const { user } = useAuth();
-  const { discharge } = useIpdMutations();
-  const { createBill } = useBillingMutations();
+  const { discharge, applyDiscount } = useIpdMutations();
   const { update: updateSettings } = useSettingsMutations();
   const { data: inventory = [] } = useMedicines();
   const { create: createMedMut } = useMedicineMutations();
@@ -1937,6 +2030,10 @@ export function DischargeModal({
   const [paymentMethod, setPaymentMethod] = useState<IpdPaymentMethod>('CASH');
   const [paymentReference, setPaymentReference] = useState('');
   const [allowDischargeWithBalance, setAllowDischargeWithBalance] = useState(false);
+  const [returnExcess, setReturnExcess] = useState(true);
+  const [refundAmountInput, setRefundAmountInput] = useState<string>('');
+  const [refundMethod, setRefundMethod] = useState<IpdPaymentMethod>('CASH');
+  const [refundReference, setRefundReference] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -2013,6 +2110,7 @@ export function DischargeModal({
 
   const finalNetBill = Math.max(0, grossCharges - calculatedDiscount);
   const remainingDue = Math.max(0, finalNetBill - currentNetPaid);
+  const excessDeposit = Math.max(0, currentNetPaid - finalNetBill);
 
   useEffect(() => {
     if (open) {
@@ -2021,6 +2119,13 @@ export function DischargeModal({
     }
   }, [open, remainingDue]);
 
+  useEffect(() => {
+    if (open) {
+      setReturnExcess(excessDeposit > 0);
+      setRefundAmountInput(excessDeposit > 0 ? String(excessDeposit) : '0');
+    }
+  }, [open, excessDeposit]);
+
   const finalPayNum = useMemo(() => {
     if (remainingDue <= 0) return 0;
     if (settlementType === 'FULL') return remainingDue;
@@ -2028,6 +2133,12 @@ export function DischargeModal({
     const custom = parseFloat(customPaidAmount);
     return isNaN(custom) ? 0 : Math.min(remainingDue, Math.max(0, custom));
   }, [remainingDue, settlementType, customPaidAmount]);
+
+  const refundNum = useMemo(() => {
+    if (!returnExcess || excessDeposit <= 0) return 0;
+    const parsed = parseFloat(refundAmountInput);
+    return isNaN(parsed) ? 0 : Math.min(excessDeposit, Math.max(0, parsed));
+  }, [returnExcess, excessDeposit, refundAmountInput]);
 
   const projectedFinalDue = useMemo(() => {
     return Math.max(0, remainingDue - finalPayNum);
@@ -2123,34 +2234,19 @@ export function DischargeModal({
     setIsSubmitting(true);
 
     try {
-      // 1. Prepare itemized bill items for official billing invoice
-      const billItems: CreateBillItemInput[] = ledger.lines
-        .filter((l) => l.kind === 'ROOM' || l.kind === 'CHARGE')
-        .map((l) => ({
-          name: l.description,
-          quantity: 1,
-          unitPrice: Number(l.debit) || 0,
-        }));
-
-      // 2. Create official Bill in billing system
-      const totalPaidAmount = currentNetPaid + finalPayNum;
-      const billPayload = {
-        patientId: admission.patientId,
-        consultationFee: 0,
-        items: billItems,
-        discount: calculatedDiscount,
-        paidAmount: totalPaidAmount,
-        paymentMethod: paymentMethod === 'UPI' ? ('UPI' as const) : ('CASH' as const),
-        notes: `Inpatient Admission #${admission.admissionNumber} Final Settlement · Bed: ${admission.bedOrRoom} (${ledger.billableDays}d stay) · Advance: ₹${advancePaid} + Final Payment: ₹${finalPayNum}`,
-      };
-
-      try {
-        await createBill.mutateAsync(billPayload);
-      } catch (billErr) {
-        console.warn('Billing record creation:', billErr);
+      // 1. Apply discharge discount on the server ledger if changed
+      if (calculatedDiscount !== Number(admission.discount || 0)) {
+        await applyDiscount.mutateAsync({
+          id: admission.id,
+          amount: calculatedDiscount,
+          reason:
+            discountType === 'PERCENT'
+              ? `${discountPercent}% discount at discharge`
+              : 'Discount applied at discharge',
+        });
       }
 
-      // 3. Complete IPD Discharge in backend
+      // 2. Complete IPD Discharge in backend (backend issues the single consolidated Bill automatically)
       const dischargePayload: DischargeIpdInput = {
         dischargeDate: new Date(dischargeAt).toISOString(),
         dischargeSummary: summary.trim(),
@@ -2159,6 +2255,9 @@ export function DischargeModal({
         finalPayment: finalPayNum > 0 ? finalPayNum : undefined,
         paymentMethod,
         paymentReference: paymentReference.trim() || undefined,
+        refundAmount: refundNum > 0 ? refundNum : undefined,
+        refundMethod: refundNum > 0 ? refundMethod : undefined,
+        refundReference: refundNum > 0 ? refundReference.trim() || undefined : undefined,
       };
 
       await discharge.mutateAsync({
@@ -2528,11 +2627,104 @@ export function DischargeModal({
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '2px solid var(--border)' }}>
-                <span style={{ fontWeight: 700, fontSize: '0.95rem' }}>Remaining Balance Due:</span>
-                <span style={{ fontWeight: 800, fontSize: '1.2rem', color: remainingDue > 0 ? '#ef4444' : '#10b981' }}>
-                  {inr(remainingDue)}
+                <span style={{ fontWeight: 700, fontSize: '0.95rem' }}>
+                  {excessDeposit > 0 ? 'Excess Deposit to Return:' : 'Remaining Balance Due:'}
+                </span>
+                <span style={{ fontWeight: 800, fontSize: '1.2rem', color: excessDeposit > 0 ? '#f59e0b' : remainingDue > 0 ? '#ef4444' : '#10b981' }}>
+                  {excessDeposit > 0 ? inr(excessDeposit) : inr(remainingDue)}
                 </span>
               </div>
+
+              {/* Excess Advance Deposit Refund Option */}
+              {excessDeposit > 0 && (
+                <div
+                  style={{
+                    marginTop: 14,
+                    padding: 14,
+                    borderRadius: 10,
+                    background: 'rgba(245, 158, 11, 0.08)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={returnExcess}
+                        onChange={(e) => {
+                          setReturnExcess(e.target.checked);
+                          if (e.target.checked && (!refundAmountInput || Number(refundAmountInput) === 0)) {
+                            setRefundAmountInput(String(excessDeposit));
+                          }
+                        }}
+                      />
+                      <span>Return Remaining Advance Deposit to Patient</span>
+                    </label>
+                    <span className="badge badge-amber" style={{ fontWeight: 700 }}>
+                      {inr(excessDeposit)} Overpaid
+                    </span>
+                  </div>
+
+                  <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Patient deposited <strong>{inr(currentNetPaid)}</strong> against a final bill of <strong>{inr(finalNetBill)}</strong>. Only the bill amount ({inr(finalNetBill)}) counts in Dashboard earnings; returned deposit is recorded separately on the bill.
+                  </p>
+
+                  {returnExcess && (
+                    <div className={styles.grid3}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" htmlFor="dc-modal-refund-amt" style={{ fontSize: '0.78rem' }}>
+                          Refund Amount (₹)
+                        </label>
+                        <input
+                          id="dc-modal-refund-amt"
+                          type="number"
+                          min="0"
+                          max={excessDeposit}
+                          step="any"
+                          className="form-input"
+                          value={refundAmountInput}
+                          onChange={(e) => setRefundAmountInput(e.target.value)}
+                          style={{ fontWeight: 700 }}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" htmlFor="dc-modal-refund-method" style={{ fontSize: '0.78rem' }}>
+                          Refund Mode
+                        </label>
+                        <select
+                          id="dc-modal-refund-method"
+                          className="form-select form-input"
+                          value={refundMethod}
+                          onChange={(e) => setRefundMethod(e.target.value as IpdPaymentMethod)}
+                        >
+                          {PAYMENT_METHODS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" htmlFor="dc-modal-refund-ref" style={{ fontSize: '0.78rem' }}>
+                          Refund Note / Ref
+                        </label>
+                        <input
+                          id="dc-modal-refund-ref"
+                          className="form-input"
+                          placeholder="Cash returned / UPI ref"
+                          value={refundReference}
+                          onChange={(e) => setRefundReference(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Final Settlement Options if balance due */}
               {remainingDue > 0 && (

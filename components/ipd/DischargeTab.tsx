@@ -25,7 +25,6 @@ import { parseDoseToWords } from '@/lib/medicationInstructions';
 import { fmtDate, fmtDateTime, inr, ledgerOf, PAYMENT_METHODS, toLocalInput } from './format';
 import { getDayRounds } from '@/lib/utils/ipd';
 import {
-  useBillingMutations,
   useIpdMutations,
   useMedicines,
   useMedicineMutations,
@@ -36,8 +35,6 @@ import ConfirmModal from '@/components/ConfirmModal';
 import { toast } from '@/components/Toast';
 import { getErrorMessage } from '@/lib/utils/error';
 import type {
-  Bill,
-  CreateBillItemInput,
   DischargeIpdInput,
   IpdAdmission,
   IpdPaymentMethod,
@@ -55,8 +52,7 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
   const ledger = ledgerOf(admission, settings);
   const isDischarged = admission.status === 'DISCHARGED';
 
-  const { discharge } = useIpdMutations();
-  const { createBill } = useBillingMutations();
+  const { discharge, applyDiscount } = useIpdMutations();
   const { data: inventory = [] } = useMedicines();
   const { create: createMedMut } = useMedicineMutations();
   const { data: templates = [] } = useTemplates();
@@ -77,10 +73,13 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
   const [paymentMethod, setPaymentMethod] = useState<IpdPaymentMethod>('CASH');
   const [paymentReference, setPaymentReference] = useState('');
   const [allowDischargeWithBalance, setAllowDischargeWithBalance] = useState(false);
+  const [returnExcess, setReturnExcess] = useState(true);
+  const [refundAmountInput, setRefundAmountInput] = useState<string>('');
+  const [refundMethod, setRefundMethod] = useState<IpdPaymentMethod>('CASH');
+  const [refundReference, setRefundReference] = useState('');
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState('');
-  const [settledBill, setSettledBill] = useState<Bill | null>(null);
 
   // Initialize summary, advice, and discharge meds from last visit if active
   useEffect(() => {
@@ -143,6 +142,7 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
   const netPayable = Math.max(0, grossCharges - calculatedDiscount);
   const currentNetPaid = ledger.netPaid;
   const balanceBeforeFinalPay = Math.max(0, netPayable - currentNetPaid);
+  const excessDeposit = Math.max(0, currentNetPaid - netPayable);
 
   // Default final payment amount to the balance
   useEffect(() => {
@@ -151,8 +151,18 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
     }
   }, [balanceBeforeFinalPay, finalPaymentAmount]);
 
+  useEffect(() => {
+    setReturnExcess(excessDeposit > 0);
+    setRefundAmountInput(excessDeposit > 0 ? String(excessDeposit) : '0');
+  }, [excessDeposit]);
+
   const finalPayNum = Number(finalPaymentAmount) || 0;
   const remainingDue = Math.max(0, balanceBeforeFinalPay - finalPayNum);
+  const refundNum = useMemo(() => {
+    if (!returnExcess || excessDeposit <= 0) return 0;
+    const parsed = parseFloat(refundAmountInput);
+    return isNaN(parsed) ? 0 : Math.min(excessDeposit, Math.max(0, parsed));
+  }, [returnExcess, excessDeposit, refundAmountInput]);
 
   // Prerequisite step checks
   const totalRounds = useMemo(() => {
@@ -239,36 +249,19 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
     setError('');
 
     try {
-      // 1. Prepare itemized bill items for official billing invoice
-      const billItems: CreateBillItemInput[] = ledger.lines
-        .filter((l) => l.kind === 'ROOM' || l.kind === 'CHARGE')
-        .map((l) => ({
-          name: l.description,
-          quantity: 1,
-          unitPrice: Number(l.debit) || 0,
-        }));
-
-      // 2. Create official Bill in billing system
-      const totalPaidAmount = currentNetPaid + finalPayNum;
-      const billPayload = {
-        patientId: admission.patientId,
-        consultationFee: 0,
-        items: billItems,
-        discount: calculatedDiscount,
-        paidAmount: totalPaidAmount,
-        paymentMethod: paymentMethod === 'UPI' ? ('UPI' as const) : ('CASH' as const),
-        notes: `Inpatient Admission #${admission.admissionNumber} Final Settlement · Bed: ${admission.bedOrRoom} (${ledger.billableDays}d stay) · Advance: ₹${advancePaid} + Final Payment: ₹${finalPayNum}`,
-      };
-
-      try {
-        const billResult = await createBill.mutateAsync(billPayload);
-        setSettledBill(billResult);
-      } catch (billErr) {
-        // Log error but proceed with discharge
-        console.warn('Billing record creation:', billErr);
+      // 1. Apply discharge discount on the server ledger if changed
+      if (calculatedDiscount !== Number(admission.discount || 0)) {
+        await applyDiscount.mutateAsync({
+          id: admission.id,
+          amount: calculatedDiscount,
+          reason:
+            discountType === 'PERCENT'
+              ? `${discountPercent}% discount at discharge`
+              : 'Discount applied at discharge',
+        });
       }
 
-      // 3. Discharge IPD Admission in backend
+      // 2. Discharge IPD Admission in backend (backend issues single authoritative final Bill)
       const validMeds = rxMeds.filter((m) => m.name.trim());
       const medsJson = validMeds.length > 0 ? JSON.stringify(validMeds) : undefined;
 
@@ -280,6 +273,9 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
         finalPayment: finalPayNum > 0 ? finalPayNum : undefined,
         paymentMethod,
         paymentReference: paymentReference.trim() || undefined,
+        refundAmount: refundNum > 0 ? refundNum : undefined,
+        refundMethod: refundNum > 0 ? refundMethod : undefined,
+        refundReference: refundNum > 0 ? refundReference.trim() || undefined : undefined,
       };
 
       await discharge.mutateAsync({
@@ -649,12 +645,89 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
           )}
 
           <div className={`${styles.totalRow} ${styles.totalStrong}`}>
-            <span>Balance Due for Discharge</span>
-            <span style={{ color: balanceBeforeFinalPay > 0 ? 'var(--amber)' : 'var(--green)', fontSize: '1.2rem', fontWeight: 800 }}>
-              {inr(balanceBeforeFinalPay)}
+            <span>{excessDeposit > 0 ? 'Excess Deposit to Return' : 'Balance Due for Discharge'}</span>
+            <span style={{ color: excessDeposit > 0 ? 'var(--amber)' : balanceBeforeFinalPay > 0 ? 'var(--amber)' : 'var(--green)', fontSize: '1.2rem', fontWeight: 800 }}>
+              {excessDeposit > 0 ? inr(excessDeposit) : inr(balanceBeforeFinalPay)}
             </span>
           </div>
         </div>
+
+        {/* Excess Advance Deposit Refund Section */}
+        {excessDeposit > 0 && (
+          <div style={{ border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: 8, padding: 14, background: 'rgba(245, 158, 11, 0.07)', marginBottom: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.88rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={returnExcess}
+                  onChange={(e) => {
+                    setReturnExcess(e.target.checked);
+                    if (e.target.checked && (!refundAmountInput || Number(refundAmountInput) === 0)) {
+                      setRefundAmountInput(String(excessDeposit));
+                    }
+                  }}
+                />
+                <span>Return Excess Advance Deposit to Patient</span>
+              </label>
+              <span className="badge badge-amber">{inr(excessDeposit)} Overpaid</span>
+            </div>
+
+            <p style={{ margin: '0 0 10px 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              Advance &amp; payments received ({inr(currentNetPaid)}) exceed final bill ({inr(netPayable)}). Returned amount is noted on the bill and does not inflate Dashboard earnings.
+            </p>
+
+            {returnExcess && (
+              <div className={styles.grid3}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="dc-refund-amt">
+                    Refund Amount (₹)
+                  </label>
+                  <input
+                    id="dc-refund-amt"
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    max={excessDeposit}
+                    step="any"
+                    value={refundAmountInput}
+                    onChange={(e) => setRefundAmountInput(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="dc-refund-method">
+                    Refund Method
+                  </label>
+                  <select
+                    id="dc-refund-method"
+                    className="form-select form-input"
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value as IpdPaymentMethod)}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="dc-refund-ref">
+                    Refund Note / Reference
+                  </label>
+                  <input
+                    id="dc-refund-ref"
+                    className="form-input"
+                    placeholder="Cash returned / UPI ref"
+                    value={refundReference}
+                    onChange={(e) => setRefundReference(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Payment Collection Inputs if Balance Due */}
         {balanceBeforeFinalPay > 0 && (
@@ -779,8 +852,12 @@ export default function DischargeTab({ admission, canEdit, onGoToBilling }: Prop
         onClose={() => setConfirmOpen(false)}
         onConfirm={handleConfirmDischarge}
         title="Complete Patient Discharge?"
-        description={`This will discharge ${admission.patient?.name || admission.patientId}, free Bed ${admission.bedOrRoom}, finalize the stay duration, and generate the official final bill with ${inr(finalPayNum)} payment collected.`}
-        confirmText="Confirm &amp; Finalize Discharge"
+        description={
+          refundNum > 0
+            ? `This will discharge ${admission.patient?.name || admission.patientId}, free Bed ${admission.bedOrRoom}, issue the final bill of ${inr(netPayable)}, and record an excess advance refund of ${inr(refundNum)} via ${refundMethod}.`
+            : `This will discharge ${admission.patient?.name || admission.patientId}, free Bed ${admission.bedOrRoom}, finalize the stay duration, and generate the official final bill with ${inr(finalPayNum)} payment collected.`
+        }
+        confirmText="Confirm & Finalize Discharge"
         variant="warning"
         isLoading={discharge.isPending}
       />

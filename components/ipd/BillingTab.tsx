@@ -47,6 +47,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
 
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentInitialMethod, setPaymentInitialMethod] = useState<'CASH' | 'UPI'>('CASH');
+  const [paymentInitialType, setPaymentInitialType] = useState<'PAYMENT' | 'REFUND' | undefined>(undefined);
   const [chargeOpen, setChargeOpen] = useState(false);
   const [dischargeOpen, setDischargeOpen] = useState(false);
   const [editingLine, setEditingLine] = useState<IpdLedgerLine | null>(null);
@@ -94,8 +95,10 @@ export default function BillingTab({ admission, canEdit }: Props) {
 
     const disc = ledger.discount || 0;
     const discountText = disc > 0 ? `• Discount Given: -₹${disc}\n` : '';
+    const refundText = ledger.refunded > 0 ? `*Advance Refunded:* -₹${ledger.refunded}\n` : '';
+    const refundDueText = ledger.refundDue > 0 ? `*Excess Deposit to Return:* ₹${ledger.refundDue}\n` : '';
 
-    const message = `*INVOICE / BILL - ${clinicName}*\nDr. ${doctorName}\n----------------------------------\n*Admission No:* #${admission.admissionNumber}\n*Date:* ${new Date().toLocaleDateString('en-IN')}\n*Patient:* ${patientName}\n*Bed / Ward:* ${admission.bedOrRoom} (${ledger.billableDays} days stay)\n\n*Charges:*\n• Room / Bed Care (${ledger.billableDays}d @ ₹${roomDailyRate}/day): ₹${ledger.roomCharges}\n${procText}${extraProcs}----------------------------------\n• Subtotal: ₹${ledger.grossCharges}\n${discountText}*Final Payable Amount:* ₹${ledger.netCharges}\n*Paid So Far:* ₹${ledger.netPaid}\n*Balance Due:* ₹${ledger.balanceDue}\n*Status:* ${paymentStatus === 'PAID' ? 'Fully Settled' : paymentStatus === 'PARTIAL' ? 'Partially Paid' : 'Pending Payment'}\n----------------------------------\nThank you for choosing ${clinicName}!`;
+    const message = `*INVOICE / BILL - ${clinicName}*\nDr. ${doctorName}\n----------------------------------\n*Admission No:* #${admission.admissionNumber}\n*Date:* ${new Date().toLocaleDateString('en-IN')}\n*Patient:* ${patientName}\n*Bed / Ward:* ${admission.bedOrRoom} (${ledger.billableDays} days stay)\n\n*Charges:*\n• Room / Bed Care (${ledger.billableDays}d @ ₹${roomDailyRate}/day): ₹${ledger.roomCharges}\n${procText}${extraProcs}----------------------------------\n• Subtotal: ₹${ledger.grossCharges}\n${discountText}*Final Payable Amount:* ₹${ledger.netCharges}\n*Total Received (Advance + Payments):* ₹${ledger.paid}\n${refundText}*Net Paid Against Bill:* ₹${ledger.netPaid}\n${refundDueText}*Balance Due:* ₹${ledger.balanceDue}\n*Status:* ${paymentStatus === 'PAID' ? 'Fully Settled' : paymentStatus === 'PARTIAL' ? 'Partially Paid' : 'Pending Payment'}\n----------------------------------\nThank you for choosing ${clinicName}!`;
 
     window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
   };
@@ -272,6 +275,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
+                  setPaymentInitialType('PAYMENT');
                   setPaymentInitialMethod('CASH');
                   setPaymentOpen(true);
                 }}
@@ -283,6 +287,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
+                  setPaymentInitialType('PAYMENT');
                   setPaymentInitialMethod('UPI');
                   setPaymentOpen(true);
                 }}
@@ -322,6 +327,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
+                  setPaymentInitialType('PAYMENT');
                   setPaymentInitialMethod('CASH');
                   setPaymentOpen(true);
                 }}
@@ -333,6 +339,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
+                  setPaymentInitialType('PAYMENT');
                   setPaymentInitialMethod('UPI');
                   setPaymentOpen(true);
                 }}
@@ -341,6 +348,28 @@ export default function BillingTab({ admission, canEdit }: Props) {
                 <QrCode size={15} /> UPI QR Code
               </button>
             </>
+          )}
+
+          {canEdit && ledger.refundDue > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setPaymentInitialType('REFUND');
+                setPaymentInitialMethod('CASH');
+                setPaymentOpen(true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontWeight: 700,
+                borderColor: 'var(--amber)',
+                color: 'var(--amber)',
+              }}
+            >
+              <Wallet size={15} /> Refund Advance ({inr(ledger.refundDue)})
+            </button>
           )}
 
           <Link
@@ -450,7 +479,7 @@ export default function BillingTab({ admission, canEdit }: Props) {
           </span>
         </div>
 
-        {/* Paid / Advance vs Balance Remaining */}
+        {/* Paid / Advance / Refund vs Balance Remaining */}
         <div
           style={{
             display: 'grid',
@@ -460,26 +489,37 @@ export default function BillingTab({ admission, canEdit }: Props) {
             borderTop: '1px dashed var(--border)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '0.86rem' }}>Amount Paid &amp; Advance:</span>
-            <span style={{ fontWeight: 700, color: '#10b981', fontSize: '1.05rem' }}>
-              {inr(ledger.netPaid)}
-            </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
+                {ledger.refunded > 0 ? 'Net Retained (Paid − Refund):' : 'Amount Paid & Advance:'}
+              </span>
+              <span style={{ fontWeight: 700, color: '#10b981', fontSize: '1.05rem' }}>
+                {inr(ledger.netPaid)}
+              </span>
+            </div>
+            {ledger.refunded > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: '#ef4444' }}>
+                <span>Received {inr(ledger.paid)} · Advance Refunded:</span>
+                <span style={{ fontWeight: 600 }}>− {inr(ledger.refunded)}</span>
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ color: 'var(--text-secondary)', fontWeight: 600, fontSize: '0.86rem' }}>
-              Balance Remaining:
+              {ledger.refundDue > 0 ? 'Excess Deposit to Return:' : 'Balance Remaining:'}
             </span>
             <span
               style={{
                 fontWeight: 800,
                 fontSize: '1.15rem',
-                color: ledger.balanceDue > 0 ? '#ef4444' : '#10b981',
+                color: ledger.refundDue > 0 ? '#f59e0b' : ledger.balanceDue > 0 ? '#ef4444' : '#10b981',
               }}
             >
-              {inr(ledger.balanceDue)}
-              {ledger.balanceDue > 0 ? ' (Pending Due)' : ' (Settled)'}
+              {ledger.refundDue > 0
+                ? `${inr(ledger.refundDue)} (Refund Due)`
+                : `${inr(ledger.balanceDue)}${ledger.balanceDue > 0 ? ' (Pending Due)' : ' (Settled)'}`}
             </span>
           </div>
         </div>
@@ -655,79 +695,96 @@ export default function BillingTab({ admission, canEdit }: Props) {
       </div>
 
       {/* ── PAYMENT RECEIPTS & TRANSACTION HISTORY CARD (OPD-ALIGNED) ── */}
-      {(admission.advancePaid || (admission.payments && admission.payments.length > 0)) && (
-        <div className="card">
-          <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Wallet size={16} style={{ color: 'var(--accent)' }} />
-            <span>Payment Receipts &amp; Transaction History</span>
-            <span className="badge badge-teal">
-              {(admission.payments?.length || 0) + (admission.advancePaid ? 1 : 0)}
-            </span>
-          </div>
+      {(Number(admission.advancePaid || 0) > 0 || (admission.payments && admission.payments.length > 0)) && (() => {
+        const paymentsList = admission.payments || [];
+        const hasAdvanceRow = paymentsList.some((p) => !p.voidedAt && p.type === 'ADVANCE');
+        const showSyntheticAdvance = Number(admission.advancePaid || 0) > 0 && !hasAdvanceRow;
+        const totalRows = paymentsList.length + (showSyntheticAdvance ? 1 : 0);
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 160 }}>Date &amp; Time</th>
-                  <th>Receipt / Reference</th>
-                  <th style={{ width: 140 }}>Payment Method</th>
-                  <th className={styles.ledgerNum} style={{ width: 140 }}>Amount (₹)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {admission.advancePaid && (
+        return (
+          <div className="card">
+            <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Wallet size={16} style={{ color: 'var(--accent)' }} />
+              <span>Payment Receipts &amp; Refund History</span>
+              <span className="badge badge-teal">{totalRows}</span>
+            </div>
+
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <td style={{ fontSize: '0.82rem' }}>{fmtDateTime(admission.admissionDate)}</td>
-                    <td style={{ fontWeight: 600 }}>Initial Admission Advance Deposit</td>
-                    <td>
-                      <span className="badge badge-green" style={{ fontSize: '0.74rem' }}>
-                        ADVANCE
-                      </span>
-                    </td>
-                    <td className={styles.ledgerNum} style={{ fontWeight: 700, color: 'var(--green)' }}>
-                      {inr(admission.advancePaid)}
-                    </td>
+                    <th style={{ width: 160 }}>Date &amp; Time</th>
+                    <th>Receipt / Reference</th>
+                    <th style={{ width: 170 }}>Type &amp; Method</th>
+                    <th className={styles.ledgerNum} style={{ width: 140 }}>Amount (₹)</th>
                   </tr>
-                )}
-                {(admission.payments || []).map((p, idx) => (
-                  <tr key={p.id || idx}>
-                    <td style={{ fontSize: '0.82rem' }}>{fmtDateTime(p.receivedAt)}</td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>
-                        {p.note || p.receiptNumber || `Interim Payment #${idx + 1}`}
-                      </div>
-                      {p.reference && (
-                        <div className="text-xs text-muted">Ref / UTR: {p.reference}</div>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          p.method === 'UPI' ? 'badge-purple' : 'badge-green'
-                        }`}
-                        style={{ fontSize: '0.74rem' }}
-                      >
-                        {p.method}
-                      </span>
-                    </td>
-                    <td className={styles.ledgerNum} style={{ fontWeight: 700, color: 'var(--green)' }}>
-                      {inr(p.amount)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {showSyntheticAdvance && (
+                    <tr>
+                      <td style={{ fontSize: '0.82rem' }}>{fmtDateTime(admission.admissionDate)}</td>
+                      <td style={{ fontWeight: 600 }}>Initial Admission Advance Deposit</td>
+                      <td>
+                        <span className="badge badge-green" style={{ fontSize: '0.74rem' }}>
+                          ADVANCE
+                        </span>
+                      </td>
+                      <td className={styles.ledgerNum} style={{ fontWeight: 700, color: 'var(--green)' }}>
+                        +{inr(admission.advancePaid)}
+                      </td>
+                    </tr>
+                  )}
+                  {paymentsList.map((p, idx) => {
+                    const isRefund = p.type === 'REFUND';
+                    const isAdvance = p.type === 'ADVANCE';
+                    return (
+                      <tr key={p.id || idx} style={p.voidedAt ? { opacity: 0.5, textDecoration: 'line-through' } : undefined}>
+                        <td style={{ fontSize: '0.82rem' }}>{fmtDateTime(p.receivedAt)}</td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>
+                            {p.note || (isAdvance ? 'Advance deposit at admission' : isRefund ? 'Excess advance refund' : p.receiptNumber || `Payment #${idx + 1}`)}
+                          </div>
+                          <div className="text-xs text-muted">
+                            {p.receiptNumber ? `Receipt #${p.receiptNumber}` : ''}
+                            {p.reference ? `${p.receiptNumber ? ' · ' : ''}Ref: ${p.reference}` : ''}
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              isRefund ? 'badge-red' : p.method === 'UPI' ? 'badge-purple' : 'badge-green'
+                            }`}
+                            style={{ fontSize: '0.74rem' }}
+                          >
+                            {isRefund ? `REFUND · ${p.method}` : isAdvance ? `ADVANCE · ${p.method}` : p.method}
+                          </span>
+                        </td>
+                        <td
+                          className={styles.ledgerNum}
+                          style={{ fontWeight: 700, color: isRefund ? '#ef4444' : 'var(--green)' }}
+                        >
+                          {isRefund ? `− ${inr(p.amount)}` : `+ ${inr(p.amount)}`}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── MODALS (CENTERED OPD-ALIGNED) ── */}
       <PaymentDrawer
         open={paymentOpen}
-        onClose={() => setPaymentOpen(false)}
+        onClose={() => {
+          setPaymentOpen(false);
+          setPaymentInitialType(undefined);
+        }}
         admission={admission}
         initialMethod={paymentInitialMethod}
+        initialType={paymentInitialType}
       />
 
       <AddChargeDrawer
