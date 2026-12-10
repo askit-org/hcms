@@ -523,7 +523,12 @@ export function useSettingsMutations() {
 
   const update = useMutation({
     mutationFn: (settings: Partial<ClinicSettings>) => provider.updateSettings(settings),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.settings() }),
+    onSuccess: (updated) => {
+      if (updated) {
+        qc.setQueryData(keys.settings(), updated);
+      }
+      qc.invalidateQueries({ queryKey: keys.settings() });
+    },
   });
 
   return { update };

@@ -64,7 +64,7 @@ export default function SettingsTemplates() {
             <label className="form-label">Notes (Optional)</label>
             <input className="form-input" value={newTemplate.notes} onChange={e => setNewTemplate({ ...newTemplate, notes: e.target.value })} placeholder="e.g. Drink warm water..." />
           </div>
-          <button className="btn btn-primary btn-sm" onClick={handleCreate}>Save Template</button>
+          <button className="btn btn-primary btn-sm" onClick={handleCreate}>Add Template</button>
         </div>
       )}
 
