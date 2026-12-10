@@ -803,6 +803,10 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                             log.rounds && log.rounds.length > 0
                               ? log.rounds.flatMap((r) => r.procedures || [])
                               : (log.procedures || []);
+                          const rowInjections =
+                            log.rounds && log.rounds.length > 0
+                              ? log.rounds.flatMap((r) => r.injectionsAndFluids || [])
+                              : (log.injectionsAndFluids || []);
                           const rowCharge =
                             rowProcs.length > 0
                               ? rowProcs.reduce(
@@ -837,12 +841,30 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                                     {rowProcs.map((p) => `${p.name} (Qty: ${p.quantity || 1} · ₹${p.totalPrice || (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0)})`).join(', ')}
                                   </div>
                                 )}
+                                {rowInjections.length > 0 && (
+                                  <div style={{ fontSize: '0.76rem', color: '#1d4ed8', marginTop: 2 }}>
+                                    Injections &amp; IV Fluids:{' '}
+                                    {rowInjections
+                                      .map((inj) =>
+                                        [
+                                          inj.name,
+                                          inj.doseOrVolume,
+                                          inj.route === 'IV_INFUSION' ? 'IV Drip' : inj.route,
+                                          inj.frequencyOrRate,
+                                          inj.administeredAt ? `@ ${inj.administeredAt}` : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' '),
+                                      )
+                                      .join(', ')}
+                                  </div>
+                                )}
                                 {log.medicinesAdministered && (
                                   <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>
                                     Meds: {log.medicinesAdministered}
                                   </div>
                                 )}
-                                {!log.doctorNotes && rowProcs.length === 0 && (
+                                {!log.doctorNotes && rowProcs.length === 0 && rowInjections.length === 0 && (
                                   <span style={{ color: '#94a3b8' }}>Routine Bed & Nursing Care</span>
                                 )}
                               </td>

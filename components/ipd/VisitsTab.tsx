@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CalendarPlus,
   Clock,
+  Droplets,
   Pencil,
   Plus,
   Stethoscope,
+  Syringe,
   Trash2,
   User,
 } from "lucide-react";
@@ -160,6 +162,9 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
 
   const activeLog = dayLogForDate(admission, selected);
   const rounds = activeLog ? getDayRounds(activeLog) : [];
+  const dayInjectionsAndFluids = rounds.flatMap((r) =>
+    (r.injectionsAndFluids || []).map((item) => ({ ...item, roundTime: r.time })),
+  );
   const dayCharges = activeLog ? Number(activeLog.dailyCharges) || 0 : 0;
   const currentDayNo = stayDayOf(selected, admission.admissionDate);
 
@@ -192,6 +197,7 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
             medicinesAdministered: latestRound?.medicinesAdministered || "",
             vitals: latestRound?.vitals || {},
             medications: latestRound?.medications || [],
+            injectionsAndFluids: remaining.flatMap((r) => r.injectionsAndFluids || []),
             procedures: allProcedures,
             dailyCharges: totalCharges,
             rounds: remaining,
@@ -440,6 +446,64 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
                 </div>
               )}
             </div>
+
+            {/* Day Injections & IV Fluids Summary Strip */}
+            {dayInjectionsAndFluids.length > 0 && (
+              <div
+                style={{
+                  marginBottom: 14,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "rgba(59, 130, 246, 0.06)",
+                  border: "1px solid rgba(59, 130, 246, 0.22)",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "0.74rem",
+                    fontWeight: 700,
+                    color: "var(--blue, #3b82f6)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.4px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    marginBottom: 6,
+                  }}
+                >
+                  <Droplets size={13} />
+                  <span>Day {currentDayNo} Injections &amp; IV Fluids Log ({dayInjectionsAndFluids.length})</span>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {dayInjectionsAndFluids.map((item, idx) => (
+                    <span
+                      key={item.id || idx}
+                      style={{
+                        background: "var(--surface-solid)",
+                        border: `1px solid ${item.kind === "IV_FLUID" ? "rgba(59, 130, 246, 0.35)" : "rgba(13, 148, 136, 0.35)"}`,
+                        padding: "3px 8px",
+                        borderRadius: 6,
+                        fontSize: "0.78rem",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                    >
+                      {item.kind === "IV_FLUID" ? (
+                        <Droplets size={12} style={{ color: "var(--blue, #3b82f6)" }} />
+                      ) : (
+                        <Syringe size={12} style={{ color: "var(--accent)" }} />
+                      )}
+                      <strong>{item.name}</strong>
+                      {item.doseOrVolume ? ` · ${item.doseOrVolume}` : ""}
+                      {item.route ? ` (${item.route === "IV_INFUSION" ? "IV Drip" : item.route})` : ""}
+                      {item.frequencyOrRate ? ` · ${item.frequencyOrRate}` : ""}
+                      {(item.administeredAt || item.roundTime) ? ` @ ${item.administeredAt || item.roundTime}` : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Visits Timeline or Empty State */}
             {rounds.length === 0 ? (
@@ -724,6 +788,72 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
                                 {m.instructions ? ` · ${m.instructions}` : ""}
                               </span>
                             ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Injections & IV Fluids Administered */}
+                      {(r.injectionsAndFluids || []).length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            borderTop: "1px solid var(--border-light)",
+                            paddingTop: 6,
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                              color: "var(--text-muted)",
+                              textTransform: "uppercase",
+                            }}
+                          >
+                            Injections &amp; IV Fluids:
+                          </span>
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 6,
+                              marginTop: 4,
+                            }}
+                          >
+                            {r.injectionsAndFluids!.map((item, i) => {
+                              const isFluid = item.kind === "IV_FLUID";
+                              return (
+                                <span
+                                  key={item.id || i}
+                                  style={{
+                                    background: isFluid
+                                      ? "rgba(59, 130, 246, 0.08)"
+                                      : "rgba(13, 148, 136, 0.08)",
+                                    border: `1px solid ${isFluid ? "rgba(59, 130, 246, 0.3)" : "rgba(13, 148, 136, 0.3)"}`,
+                                    padding: "3px 8px",
+                                    borderRadius: 6,
+                                    fontSize: "0.78rem",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                  }}
+                                >
+                                  {isFluid ? (
+                                    <Droplets size={12} style={{ color: "var(--blue, #3b82f6)" }} />
+                                  ) : (
+                                    <Syringe size={12} style={{ color: "var(--accent)" }} />
+                                  )}
+                                  <span>
+                                    <strong>{item.name}</strong>
+                                    {item.doseOrVolume ? ` · ${item.doseOrVolume}` : ""}
+                                    {item.route ? ` · ${item.route === "IV_INFUSION" ? "IV Drip" : item.route}` : ""}
+                                    {item.frequencyOrRate ? ` · ${item.frequencyOrRate}` : ""}
+                                    {item.administeredAt ? ` @ ${item.administeredAt}` : ""}
+                                    {item.administeredBy ? ` · by ${item.administeredBy}` : ""}
+                                    {item.notes ? ` (${item.notes})` : ""}
+                                  </span>
+                                </span>
+                              );
+                            })}
                           </div>
                         </div>
                       )}

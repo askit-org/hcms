@@ -6,12 +6,15 @@ import {
   Calendar,
   ChevronDown,
   Clock,
+  Copy,
+  Droplets,
   FileText,
   Pill,
   Plus,
   Receipt,
   Search,
   Stethoscope,
+  Syringe,
   Trash2,
   User,
 } from 'lucide-react';
@@ -37,6 +40,7 @@ import type {
   AddIpdDayLogInput,
   IpdAdmission,
   IpdDoctorRound,
+  IpdInjectionFluidItem,
   IpdMedicationItem,
   IpdProcedureItem,
   IpdVitals,
@@ -72,6 +76,24 @@ const ROUND_SESSION_TYPES = [
   'Specialist Consult',
   'Routine Check',
   'Nursing Note',
+];
+
+const COMMON_INJECTIONS_AND_FLUIDS: Array<{
+  kind: 'INJECTION' | 'IV_FLUID';
+  name: string;
+  doseOrVolume: string;
+  route: 'IV' | 'IM' | 'SC' | 'IV_INFUSION';
+  frequencyOrRate: string;
+}> = [
+  { kind: 'IV_FLUID', name: 'NS 0.9% (Normal Saline)', doseOrVolume: '500ml', route: 'IV_INFUSION', frequencyOrRate: '100 ml/hr' },
+  { kind: 'IV_FLUID', name: 'RL (Ringer Lactate)', doseOrVolume: '500ml', route: 'IV_INFUSION', frequencyOrRate: '100 ml/hr' },
+  { kind: 'IV_FLUID', name: 'DNS (Dextrose Normal Saline)', doseOrVolume: '500ml', route: 'IV_INFUSION', frequencyOrRate: '100 ml/hr' },
+  { kind: 'IV_FLUID', name: 'D5 (5% Dextrose)', doseOrVolume: '500ml', route: 'IV_INFUSION', frequencyOrRate: '100 ml/hr' },
+  { kind: 'INJECTION', name: 'Inj. Pantop (Pantoprazole)', doseOrVolume: '40mg', route: 'IV', frequencyOrRate: 'OD / BD' },
+  { kind: 'INJECTION', name: 'Inj. Ondem (Ondansetron)', doseOrVolume: '4mg', route: 'IV', frequencyOrRate: 'SOS / TDS' },
+  { kind: 'INJECTION', name: 'Inj. Paracetamol IV', doseOrVolume: '1g / 100ml', route: 'IV_INFUSION', frequencyOrRate: 'Over 15 min' },
+  { kind: 'INJECTION', name: 'Inj. Ceftriaxone', doseOrVolume: '1g', route: 'IV', frequencyOrRate: 'BD' },
+  { kind: 'INJECTION', name: 'Inj. Amikacin', doseOrVolume: '500mg', route: 'IV', frequencyOrRate: 'BD' },
 ];
 
 const COMMON_CARE_SERVICES = [
@@ -125,6 +147,17 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
           instructions: m.instructions || '',
           customInstruction: m.instructions || '',
         })),
+        injections: (round.injectionsAndFluids || []).map<IpdInjectionFluidItem>((item) => ({
+          id: item.id || `inj_${Math.random().toString(36).slice(2, 8)}`,
+          kind: item.kind === 'IV_FLUID' ? 'IV_FLUID' : 'INJECTION',
+          name: item.name || '',
+          doseOrVolume: item.doseOrVolume || '',
+          route: item.route || (item.kind === 'IV_FLUID' ? 'IV_INFUSION' : 'IV'),
+          frequencyOrRate: item.frequencyOrRate || '',
+          administeredAt: item.administeredAt || nowTime(),
+          administeredBy: item.administeredBy || round.doctorName || admission.attendingDoctor || user?.doctorName || '',
+          notes: item.notes || '',
+        })),
         procedures: (round.procedures || []).map<IpdProcedureItem>((p) => ({
           name: p.name,
           quantity: Math.max(1, Number(p.quantity) || 1),
@@ -143,6 +176,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       nursing: '',
       diet: '',
       meds: [] as PrescribedMedicine[],
+      injections: [] as IpdInjectionFluidItem[],
       procedures: [] as IpdProcedureItem[],
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,6 +191,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
   const [nursing, setNursing] = useState(initial.nursing);
   const [diet, setDiet] = useState(initial.diet);
   const [meds, setMeds] = useState<PrescribedMedicine[]>(initial.meds);
+  const [injections, setInjections] = useState<IpdInjectionFluidItem[]>(initial.injections);
   const [procedures, setProcedures] = useState<IpdProcedureItem[]>(initial.procedures);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [error, setError] = useState('');
@@ -172,6 +207,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
     setNursing(initial.nursing);
     setDiet(initial.diet);
     setMeds(initial.meds);
+    setInjections(initial.injections);
     setProcedures(initial.procedures);
     setError('');
   }, [initial]);
@@ -378,6 +414,79 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
     setProcedures((prev) => prev.filter((_, idx) => idx !== i));
   };
 
+  // Injections & IV Fluids helpers
+  const previousInjectionsList = useMemo(() => {
+    const allLogs = [...(admission.dayWiseLogs || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    for (const l of allLogs) {
+      const roundsList = [...getDayRounds(l)].reverse();
+      for (const r of roundsList) {
+        if (r.id === round?.id) continue;
+        if (r.injectionsAndFluids && r.injectionsAndFluids.length > 0) {
+          return r.injectionsAndFluids;
+        }
+      }
+      if (l.injectionsAndFluids && l.injectionsAndFluids.length > 0) {
+        return l.injectionsAndFluids;
+      }
+    }
+    return [];
+  }, [admission.dayWiseLogs, round?.id]);
+
+  const addInjectionFluid = (preset?: {
+    kind: 'INJECTION' | 'IV_FLUID';
+    name?: string;
+    doseOrVolume?: string;
+    route?: 'IV' | 'IM' | 'SC' | 'IV_INFUSION';
+    frequencyOrRate?: string;
+  }) => {
+    const kind = preset?.kind || 'INJECTION';
+    setInjections((prev) => [
+      ...prev,
+      {
+        id: `inj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        name: preset?.name || '',
+        doseOrVolume: preset?.doseOrVolume || (kind === 'IV_FLUID' ? '500ml' : ''),
+        route: preset?.route || (kind === 'IV_FLUID' ? 'IV_INFUSION' : 'IV'),
+        frequencyOrRate: preset?.frequencyOrRate || (kind === 'IV_FLUID' ? '100 ml/hr' : 'STAT'),
+        administeredAt: time || nowTime(),
+        administeredBy: author.trim() || undefined,
+        notes: '',
+      },
+    ]);
+  };
+
+  const patchInjectionFluid = (idx: number, patch: Partial<IpdInjectionFluidItem>) => {
+    setInjections((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const next = { ...item, ...patch };
+        if (patch.kind && !patch.route) {
+          next.route = patch.kind === 'IV_FLUID' ? 'IV_INFUSION' : 'IV';
+        }
+        return next;
+      }),
+    );
+  };
+
+  const removeInjectionFluid = (idx: number) => {
+    setInjections((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleCopyPreviousInjections = () => {
+    if (previousInjectionsList.length === 0) return;
+    setInjections((prev) => [
+      ...prev,
+      ...previousInjectionsList.map((item) => ({
+        ...item,
+        id: `inj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        administeredAt: time || nowTime(),
+        administeredBy: author.trim() || item.administeredBy || undefined,
+      })),
+    ]);
+    toast(`Copied ${previousInjectionsList.length} injection/fluid entry(s) from previous round`, 'info');
+  };
+
   // Apply template
   const applyTemplate = (templateId: string) => {
     const t = templates.find((tpl) => String(tpl.id) === templateId);
@@ -433,17 +542,32 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
         return { name: p.name.trim(), quantity, unitPrice, totalPrice: quantity * unitPrice };
       });
 
+    const formattedInjections: IpdInjectionFluidItem[] = injections
+      .filter((item) => item.name.trim())
+      .map((item) => ({
+        id: item.id || `inj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: item.kind === 'IV_FLUID' ? 'IV_FLUID' : 'INJECTION',
+        name: item.name.trim(),
+        doseOrVolume: item.doseOrVolume?.trim() || undefined,
+        route: item.route || (item.kind === 'IV_FLUID' ? 'IV_INFUSION' : 'IV'),
+        frequencyOrRate: item.frequencyOrRate?.trim() || undefined,
+        administeredAt: item.administeredAt?.trim() || undefined,
+        administeredBy: item.administeredBy?.trim() || undefined,
+        notes: item.notes?.trim() || undefined,
+      }));
+
     const hasContent = Boolean(
       notes.trim() ||
         nursing.trim() ||
         diet.trim() ||
         formattedMeds.length ||
+        formattedInjections.length ||
         formattedProcedures.length ||
         Object.keys(cleanVitals).length
     );
 
     if (!hasContent) {
-      return setError('Please add clinical notes, vitals, medicines, or procedures to record this visit.');
+      return setError('Please add clinical notes, vitals, medicines, injections/IV fluids, or procedures to record this visit.');
     }
 
     const roundId = round?.id && !round.id.startsWith('legacy-') ? round.id : `rnd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -457,6 +581,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       dietNotes: diet.trim() || undefined,
       vitals: Object.keys(cleanVitals).length ? cleanVitals : undefined,
       medications: formattedMeds,
+      injectionsAndFluids: formattedInjections,
       medicinesAdministered: formattedMeds.map((m) => `${m.name}${m.dose ? ` (${m.dose})` : ''}`).join(', ') || undefined,
       procedures: formattedProcedures,
       charges: procedureTotal,
@@ -489,6 +614,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
           nursingNotes: latestRound?.nursingNotes || existingLog.nursingNotes,
           vitals: latestRound?.vitals || existingLog.vitals,
           medications: latestRound?.medications || existingLog.medications,
+          injectionsAndFluids: updatedRounds.flatMap((r) => r.injectionsAndFluids || []),
           medicinesAdministered:
             latestRound?.medicinesAdministered || existingLog.medicinesAdministered,
           procedures: allProcedures,
@@ -518,6 +644,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
           nursingNotes: roundEntry.nursingNotes,
           vitals: roundEntry.vitals,
           medications: roundEntry.medications,
+          injectionsAndFluids: roundEntry.injectionsAndFluids,
           medicinesAdministered: roundEntry.medicinesAdministered,
           procedures: roundEntry.procedures,
           dailyCharges: procedureTotal,
@@ -887,6 +1014,206 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
               </div>
             ))}
           </>
+        )}
+      </div>
+
+      {/* ── CARD 4b: Injections & IV Fluids (Dedicated MAR & Infusion Section) ── */}
+      <div className="card card-sm" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
+            <Syringe size={16} style={{ color: 'var(--blue, #3b82f6)' }} />
+            <span>INJECTIONS &amp; IV FLUIDS</span>
+            {injections.length > 0 && <span className="badge badge-blue">{injections.length}</span>}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {previousInjectionsList.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={handleCopyPreviousInjections}
+                title="Copy ongoing injections & IV fluids from previous round"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--border)' }}
+              >
+                <Copy size={12} /> Copy Previous
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => addInjectionFluid({ kind: 'INJECTION' })}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}
+            >
+              <Syringe size={12} /> + Add Injection
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => addInjectionFluid({ kind: 'IV_FLUID' })}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}
+            >
+              <Droplets size={12} /> + Add IV Fluid
+            </button>
+          </div>
+        </div>
+
+        {/* One-Tap Quick Presets Strip */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          {COMMON_INJECTIONS_AND_FLUIDS.map((preset) => (
+            <button
+              key={preset.name}
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => addInjectionFluid(preset)}
+              style={{
+                fontSize: '0.74rem',
+                padding: '3px 8px',
+                borderRadius: 999,
+                border: `1px solid ${preset.kind === 'IV_FLUID' ? 'rgba(59, 130, 246, 0.35)' : 'rgba(13, 148, 136, 0.35)'}`,
+                background: preset.kind === 'IV_FLUID' ? 'rgba(59, 130, 246, 0.08)' : 'rgba(13, 148, 136, 0.08)',
+                color: 'var(--text-primary)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+              title={`${preset.name} (${preset.doseOrVolume} · ${preset.route} · ${preset.frequencyOrRate})`}
+            >
+              {preset.kind === 'IV_FLUID' ? <Droplets size={11} style={{ color: 'var(--blue, #3b82f6)' }} /> : <Syringe size={11} style={{ color: 'var(--accent)' }} />}
+              <span>{preset.name.replace(/\s*\([^)]*\)/, '')}</span>
+            </button>
+          ))}
+        </div>
+
+        {injections.length === 0 ? (
+          <div
+            style={{
+              textAlign: 'center',
+              padding: '16px',
+              color: 'var(--text-muted)',
+              fontSize: '0.84rem',
+              border: '1px dashed var(--border)',
+              borderRadius: 8,
+            }}
+          >
+            No injections or IV fluids logged for this visit. Tap a preset chip above or click &quot;+ Add Injection&quot; / &quot;+ Add IV Fluid&quot;.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {injections.map((item, idx) => {
+              const isFluid = item.kind === 'IV_FLUID';
+              return (
+                <div
+                  key={item.id || idx}
+                  style={{
+                    border: `1px solid ${isFluid ? 'rgba(59, 130, 246, 0.3)' : 'var(--border)'}`,
+                    borderLeft: `3px solid ${isFluid ? 'var(--blue, #3b82f6)' : 'var(--accent)'}`,
+                    background: 'var(--surface-1)',
+                    borderRadius: 10,
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <select
+                      className="form-select form-input"
+                      value={item.kind}
+                      onChange={(e) => patchInjectionFluid(idx, { kind: e.target.value as 'INJECTION' | 'IV_FLUID' })}
+                      style={{ height: 34, fontSize: '0.8rem', fontWeight: 600, flex: '0 0 112px' }}
+                      aria-label="Injection or IV Fluid"
+                    >
+                      <option value="INJECTION">Injection</option>
+                      <option value="IV_FLUID">IV Fluid</option>
+                    </select>
+
+                    <input
+                      className="form-input"
+                      placeholder={isFluid ? 'IV Fluid name (e.g. NS 0.9%, RL)' : 'Injection name (e.g. Inj. Pantop)'}
+                      value={item.name}
+                      onChange={(e) => patchInjectionFluid(idx, { name: e.target.value })}
+                      style={{ height: 34, fontSize: '0.84rem', fontWeight: 600, flex: '2 1 180px', minWidth: 140 }}
+                      autoFocus={!item.name}
+                    />
+
+                    <input
+                      className="form-input"
+                      placeholder={isFluid ? '500ml' : '40mg / 1g'}
+                      value={item.doseOrVolume || ''}
+                      onChange={(e) => patchInjectionFluid(idx, { doseOrVolume: e.target.value })}
+                      style={{ height: 34, fontSize: '0.82rem', flex: '1 1 85px', minWidth: 80 }}
+                      aria-label="Dose or volume"
+                    />
+
+                    <select
+                      className="form-select form-input"
+                      value={item.route || (isFluid ? 'IV_INFUSION' : 'IV')}
+                      onChange={(e) => patchInjectionFluid(idx, { route: e.target.value as any })}
+                      style={{ height: 34, fontSize: '0.8rem', flex: '0 0 100px' }}
+                      aria-label="Route"
+                    >
+                      <option value="IV">IV</option>
+                      <option value="IV_INFUSION">IV Drip</option>
+                      <option value="IM">IM</option>
+                      <option value="SC">SC</option>
+                    </select>
+
+                    <input
+                      className="form-input"
+                      placeholder={isFluid ? '100 ml/hr' : 'STAT / BD'}
+                      value={item.frequencyOrRate || ''}
+                      onChange={(e) => patchInjectionFluid(idx, { frequencyOrRate: e.target.value })}
+                      style={{ height: 34, fontSize: '0.82rem', flex: '1 1 105px', minWidth: 95 }}
+                      aria-label="Rate or frequency"
+                    />
+
+                    <input
+                      type="time"
+                      className="form-input"
+                      value={item.administeredAt || ''}
+                      onChange={(e) => patchInjectionFluid(idx, { administeredAt: e.target.value })}
+                      style={{ height: 34, fontSize: '0.78rem', padding: '0 6px', flex: '0 0 108px' }}
+                      aria-label="Time given"
+                    />
+
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--red)', padding: 4, marginLeft: 'auto' }}
+                      aria-label="Remove injection or fluid"
+                      onClick={() => removeInjectionFluid(idx)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <input
+                      className="form-input"
+                      placeholder="Given by (Doctor / Nurse)"
+                      value={item.administeredBy || ''}
+                      onChange={(e) => patchInjectionFluid(idx, { administeredBy: e.target.value })}
+                      style={{ height: 30, fontSize: '0.78rem', flex: '1 1 160px' }}
+                    />
+                    <input
+                      className="form-input"
+                      placeholder="Dilution / site / drip notes (e.g. Dilute in 100ml NS, Left hand cannula)…"
+                      value={item.notes || ''}
+                      onChange={(e) => patchInjectionFluid(idx, { notes: e.target.value })}
+                      style={{ height: 30, fontSize: '0.78rem', flex: '2 1 220px' }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 

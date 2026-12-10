@@ -345,6 +345,18 @@ export interface IpdVitals {
   sugar?: string;
 }
 
+export interface IpdInjectionFluidItem {
+  id: string;
+  kind: 'INJECTION' | 'IV_FLUID';
+  name: string;
+  doseOrVolume?: string;
+  route?: 'IV' | 'IM' | 'SC' | 'IV_INFUSION';
+  frequencyOrRate?: string;
+  administeredAt?: string;
+  administeredBy?: string;
+  notes?: string;
+}
+
 export interface IpdDoctorRound {
   id: string;
   time: string;
@@ -354,6 +366,7 @@ export interface IpdDoctorRound {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: IpdProcedureItem[];
   charges?: number;
@@ -368,6 +381,7 @@ export interface IpdDayLog {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: IpdProcedureItem[];
   dailyCharges: number;
@@ -535,6 +549,7 @@ export interface AddIpdDayLogInput {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: Array<{ name: string; quantity?: number; unitPrice?: number; totalPrice?: number }>;
   dailyCharges?: number;
