@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   ChevronDown,
@@ -198,7 +199,44 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
   // Procedure custom dropdown state
   const [procDropdownOpen, setProcDropdownOpen] = useState(false);
   const [procSearchQuery, setProcSearchQuery] = useState('');
+  const [procPopoverCoords, setProcPopoverCoords] = useState<React.CSSProperties>({});
   const procDropdownRef = useRef<HTMLDivElement>(null);
+  const procTriggerRef = useRef<HTMLButtonElement>(null);
+  const procPopoverRef = useRef<HTMLDivElement>(null);
+
+  const updateProcPosition = useCallback(() => {
+    if (!procTriggerRef.current) return;
+    const rect = procTriggerRef.current.getBoundingClientRect();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const vw = vv?.width ?? window.innerWidth;
+    const vh = vv?.height ?? window.innerHeight;
+    const vOffsetTop = vv?.offsetTop ?? 0;
+    const spaceBelow = vOffsetTop + vh - rect.bottom - 12;
+    const spaceAbove = rect.top - vOffsetTop - 12;
+    const openUpward = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const width = Math.min(rect.width, vw - 24);
+    const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+
+    if (openUpward) {
+      setProcPopoverCoords({
+        position: 'fixed',
+        bottom: `${window.innerHeight - rect.top + 4}px`,
+        left: `${left}px`,
+        width: `${width}px`,
+        maxHeight: `${Math.max(180, Math.min(320, spaceAbove))}px`,
+        zIndex: 1000080,
+      });
+    } else {
+      setProcPopoverCoords({
+        position: 'fixed',
+        top: `${rect.bottom + 4}px`,
+        left: `${left}px`,
+        width: `${width}px`,
+        maxHeight: `${Math.max(180, Math.min(320, spaceBelow))}px`,
+        zIndex: 1000080,
+      });
+    }
+  }, []);
 
   // Filtered standard hospital services for custom themed dropdown
   const filteredServices = useMemo(() => {
@@ -207,24 +245,48 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
     return availableServices.filter((s) => s.name.toLowerCase().includes(q));
   }, [availableServices, procSearchQuery]);
 
-  // Close dropdown on outside click or Escape
+  // Close dropdown on outside click or Escape, keep aligned on scroll/resize
   useEffect(() => {
     if (!procDropdownOpen) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (procDropdownRef.current && !procDropdownRef.current.contains(event.target as Node)) {
+    updateProcPosition();
+
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        procDropdownRef.current?.contains(target) ||
+        procPopoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setProcDropdownOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
         setProcDropdownOpen(false);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setProcDropdownOpen(false);
-    };
+    const handleReposition = () => updateProcPosition();
+    const vv = window.visualViewport;
+
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('touchstart', handleClickOutside, { passive: true });
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    vv?.addEventListener('resize', handleReposition);
+    vv?.addEventListener('scroll', handleReposition);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('touchstart', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('scroll', handleReposition);
     };
-  }, [procDropdownOpen]);
+  }, [procDropdownOpen, updateProcPosition]);
 
 
 
@@ -670,7 +732,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       </div>
 
       {/* ── CARD 4: Medicines Prescribed / Administered (OPD-ALIGNED) ── */}
-      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible' }}>
+      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible', position: 'relative', zIndex: 40 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
             <Pill size={16} style={{ color: 'var(--accent)' }} />
@@ -829,7 +891,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       </div>
 
       {/* ── CARD 5: Procedures & Charges (OPD-ALIGNED) ── */}
-      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible' }}>
+      <div className="card card-sm" style={{ marginBottom: 16, overflow: 'visible', position: 'relative', zIndex: 30 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
             <Receipt size={16} style={{ color: 'var(--primary)' }} />
@@ -852,9 +914,11 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
           <div ref={procDropdownRef} style={{ position: 'relative', flex: '1 1 300px' }}>
             {/* Themed Dropdown Trigger Button */}
             <button
+              ref={procTriggerRef}
               type="button"
               className="form-input"
               onClick={() => {
+                if (!procDropdownOpen) updateProcPosition();
                 setProcDropdownOpen((prev) => !prev);
                 setProcSearchQuery('');
               }}
@@ -891,24 +955,22 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
               />
             </button>
 
-            {/* Custom Themed Popover Menu */}
-            {procDropdownOpen && (
+            {/* Custom Themed Popover Menu (Portaled above drawer & cards) */}
+            {procDropdownOpen && typeof document !== 'undefined' && createPortal(
               <div
+                ref={procPopoverRef}
                 style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 4px)',
-                  left: 0,
-                  right: 0,
-                  zIndex: 9999,
-                  background: 'var(--surface-card, var(--surface-1))',
+                  background: 'var(--surface-solid, var(--surface-card, var(--surface-1)))',
                   border: '1px solid var(--border)',
                   borderRadius: 'var(--radius)',
                   boxShadow: '0 16px 36px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-light)',
-                  backdropFilter: 'blur(10px)',
+                  backdropFilter: 'blur(16px)',
+                  WebkitBackdropFilter: 'blur(16px)',
                   padding: '6px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 4,
+                  ...procPopoverCoords,
                 }}
               >
                 {/* Search filter input inside dropdown */}
@@ -1015,7 +1077,8 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
                     ))
                   )}
                 </div>
-              </div>
+              </div>,
+              document.body
             )}
           </div>
 
