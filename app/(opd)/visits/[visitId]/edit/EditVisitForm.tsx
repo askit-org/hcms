@@ -335,7 +335,6 @@ export default function EditVisitForm({ visitId }: { visitId: string }) {
       const updatedVisit = await updateVisit.mutateAsync({
         id: visitId,
         input: {
-          category: form.category,
           chiefComplaints: form.chiefComplaints.trim(),
           diagnosis: form.diagnosis.trim(),
           bp: form.bp.trim() || undefined,
@@ -471,27 +470,29 @@ export default function EditVisitForm({ visitId }: { visitId: string }) {
         {/* Visit Details */}
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-title" style={{ marginBottom: 12 }}>Visit Details</div>
-          <div className="form-group" style={{ maxWidth: 300 }}>
-            <label className="form-label">Visit Category <span className="required">*</span></label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <select className="form-select" value={form.category} onChange={e => set('category', e.target.value)}>
-                <option value="" disabled>Select category...</option>
-                <option value="OPD">OPD</option>
-                <option value="IPD">IPD (Inpatient)</option>
-                <option value="Emergency">Emergency</option>
-                {categoryOptions.filter(o => !['OPD', 'IPD', 'Emergency'].includes(o.value) && o.value.toUpperCase() !== 'IPD').map(c => (
-                  <option key={c.id} value={c.value}>{c.value}</option>
-                ))}
-              </select>
-              <button 
-                type="button" 
-                className="btn btn-secondary" 
-                onClick={() => setShowCreateCategoryModal(true)}
-                title="Add new category"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                <Plus size={16} /> New
-              </button>
+          <div className="form-group" style={{ maxWidth: 320 }}>
+            <label className="form-label">Visit Category</label>
+            <select
+              className="form-select"
+              value={form.category}
+              disabled
+              aria-readonly="true"
+              title="Visit category cannot be changed once created"
+              style={{ opacity: 0.75, cursor: 'not-allowed', background: 'var(--surface-2)' }}
+            >
+              <option value="" disabled>Select category...</option>
+              <option value="OPD">OPD</option>
+              <option value="IPD">IPD (Inpatient)</option>
+              <option value="Emergency">Emergency</option>
+              {categoryOptions.filter(o => !['OPD', 'IPD', 'Emergency'].includes(o.value) && o.value.toUpperCase() !== 'IPD').map(c => (
+                <option key={c.id} value={c.value}>{c.value}</option>
+              ))}
+              {form.category && !['OPD', 'IPD', 'Emergency'].includes(form.category) && !categoryOptions.some(c => c.value === form.category) && (
+                <option value={form.category}>{form.category}</option>
+              )}
+            </select>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
+              Visit type is locked once created and cannot be switched between OPD, IPD, or other categories.
             </div>
           </div>
         </div>
