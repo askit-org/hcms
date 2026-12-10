@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sunrise,
   Sun,
@@ -205,7 +206,15 @@ export default function DoseSelector({
   style,
 }: DoseSelectorProps) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<React.CSSProperties>({});
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const { amount: parsedAmount, dosageType: parsedType, pattern: currentPattern, isSpecial } = extractDosageComponents(value);
 
@@ -225,18 +234,87 @@ export default function DoseSelector({
   const doseWords = parseDoseToWords(value);
   const displayText = doseWords.en || value;
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const vw = vv?.width ?? window.innerWidth;
+    const vh = vv?.height ?? window.innerHeight;
+    const vOffsetTop = vv?.offsetTop ?? 0;
+    const popoverWidth = Math.min(340, vw - 24);
+    const spaceBelow = vOffsetTop + vh - rect.bottom - 12;
+    const spaceAbove = rect.top - vOffsetTop - 12;
+    const openUpward = spaceBelow < 340 && spaceAbove > spaceBelow;
+    const left = Math.max(12, Math.min(rect.left, vw - popoverWidth - 12));
+
+    if (openUpward) {
+      setPopoverCoords({
+        position: 'fixed',
+        bottom: `${window.innerHeight - rect.top + 6}px`,
+        left: `${left}px`,
+        width: `${popoverWidth}px`,
+        maxHeight: `${Math.max(200, Math.min(480, spaceAbove))}px`,
+        overflowY: 'auto',
+        WebkitOverflowScrolling: 'touch',
+        zIndex: 1000080,
+      });
+    } else {
+      setPopoverCoords({
+        position: 'fixed',
+        top: `${rect.bottom + 6}px`,
+        left: `${left}px`,
+        width: `${popoverWidth}px`,
+        maxHeight: `${Math.max(200, Math.min(500, spaceBelow))}px`,
+        overflowY: 'auto',
+        WebkitOverflowScrolling: 'touch',
+        zIndex: 1000080,
+      });
+    }
+  }, []);
+
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    if (!open) return;
+    updatePosition();
+
+    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
+        containerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
       ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
         setOpen(false);
       }
     };
+
+    const handleReposition = () => updatePosition();
+    const vv = window.visualViewport;
+
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('touchstart', handleClickOutside, { passive: true });
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    vv?.addEventListener('resize', handleReposition);
+    vv?.addEventListener('scroll', handleReposition);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('scroll', handleReposition);
+    };
+  }, [open, updatePosition]);
 
   const cycleValue = (currentVal: string): string => {
     const idx = CYCLE_VALUES.indexOf(currentVal);
@@ -311,9 +389,13 @@ export default function DoseSelector({
     >
       {/* Field Trigger Button */}
       <button
+        ref={triggerRef}
         type="button"
         className={className}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) updatePosition();
+          setOpen((prev) => !prev);
+        }}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -372,15 +454,12 @@ export default function DoseSelector({
         />
       </button>
 
-      {/* Main Glassmorphic Popover Card */}
-      {open && (
+      {/* Main Glassmorphic Popover Card (Portaled above cards & drawers) */}
+      {mounted && open && createPortal(
         <div
+          ref={popoverRef}
           className="dose-popover-card"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            left: 0,
-            zIndex: 99999,
             background: 'var(--surface-solid)',
             border: '1px solid var(--border)',
             borderRadius: '14px',
@@ -389,11 +468,11 @@ export default function DoseSelector({
             flexDirection: 'column',
             gap: '12px',
             boxShadow: 'var(--modal-shadow), 0 20px 50px rgba(0,0,0,0.6)',
-            width: '340px',
             boxSizing: 'border-box',
             color: 'var(--text-primary)',
             backdropFilter: 'blur(24px)',
             WebkitBackdropFilter: 'blur(24px)',
+            ...popoverCoords,
           }}
         >
           {/* SECTION 1 (TOP): Daily Slots Frequency Grid */}
@@ -601,7 +680,8 @@ export default function DoseSelector({
               <Check size={12} /> Done
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
