@@ -134,8 +134,13 @@ export function usePatientMutations() {
       qc.invalidateQueries({ queryKey: keys.patient(id) });
       qc.invalidateQueries({ queryKey: keys.patients() });
       qc.invalidateQueries({ queryKey: keys.visits() });
+      qc.invalidateQueries({ queryKey: keys.patientVisits(id) });
       qc.invalidateQueries({ queryKey: keys.followups() });
       qc.invalidateQueries({ queryKey: keys.dashboard() });
+      qc.invalidateQueries({ queryKey: keys.bills() });
+      qc.invalidateQueries({ queryKey: keys.pendingDues() });
+      qc.invalidateQueries({ queryKey: keys.queue() });
+      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
 
@@ -146,8 +151,12 @@ export function usePatientMutations() {
       qc.invalidateQueries({ queryKey: keys.patient(id) });
       qc.invalidateQueries({ queryKey: keys.patients() });
       qc.invalidateQueries({ queryKey: keys.visits() });
+      qc.invalidateQueries({ queryKey: keys.patientVisits(id) });
       qc.invalidateQueries({ queryKey: keys.followups() });
       qc.invalidateQueries({ queryKey: keys.dashboard() });
+      qc.invalidateQueries({ queryKey: keys.bills() });
+      qc.invalidateQueries({ queryKey: keys.pendingDues() });
+      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
 
@@ -249,6 +258,7 @@ export function useVisitMutations() {
       qc.invalidateQueries({ queryKey: keys.pendingDues() });
       qc.invalidateQueries({ queryKey: keys.bills() });
       qc.invalidateQueries({ queryKey: keys.billForVisit(String(id)) });
+      qc.invalidateQueries({ queryKey: keys.queue() });
       qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
@@ -1130,6 +1140,7 @@ export function useIpdMutations() {
     qc.invalidateQueries({ queryKey: keys.visits() });
     qc.invalidateQueries({ queryKey: keys.dashboard() });
     qc.invalidateQueries({ queryKey: keys.bills() });
+    qc.invalidateQueries({ queryKey: keys.pendingDues() });
   };
 
   const createAdmission = useMutation({
