@@ -3,7 +3,8 @@
 import { useEffect, useState, useMemo, use } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useIpdAdmission, usePatient, useSettings } from '@/lib/hooks/useQueries';
+import { useIpdAdmission, useIpdMutations, usePatient, useSettings } from '@/lib/hooks/useQueries';
+import { getErrorMessage } from '@/lib/utils/error';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { Printer, MessageCircle, Share2, Receipt, FileText, ArrowLeft } from 'lucide-react';
 import { toast } from '@/components/Toast';
@@ -21,6 +22,7 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   const defaultView = searchParams.get('view') || (searchParams.get('bill') === 'true' ? 'bill' : searchParams.get('summary') === 'true' ? 'summary' : 'both');
 
   const { data: admission, isLoading: admissionLoading } = useIpdAdmission(id);
+  const { updatePrintOptions } = useIpdMutations();
   const { data: patient, isLoading: patientLoading } = usePatient(admission?.patientId || '');
   const { data: settings, isLoading: settingsLoading } = useSettings();
   const { user } = useAuth();
@@ -51,9 +53,43 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   // Bed daily rate resolution (hook must be called before any early return)
   const dailyBedRate = useMemo(() => {
     const segments = admission?.bedHistory || [];
-    const recorded = segments.length ? Number(segments[segments.length - 1].dailyRate) : 0;
-    return recorded > 0 ? recorded : getBedDailyRate(admission?.bedOrRoom, settings?.ipdRooms);
+    const last = segments.length ? segments[segments.length - 1] : undefined;
+    const hasExplicit = Boolean(
+      last &&
+        (last.rateOverridden ||
+          (last.customAmount !== undefined && last.customAmount !== null) ||
+          Number(last.dailyRate) > 0),
+    );
+    return hasExplicit
+      ? Number(last!.dailyRate || 0)
+      : getBedDailyRate(admission?.bedOrRoom, settings?.ipdRooms);
   }, [admission?.bedOrRoom, admission?.bedHistory, settings?.ipdRooms]);
+
+  const hideBedCharges = Boolean(admission?.hideBedChargesOnPrint);
+  const showBillSection = viewMode !== 'summary';
+
+  const handleToggleBillOnPrint = (checked: boolean) => {
+    if (checked) {
+      setViewMode(defaultView === 'bill' ? 'bill' : 'both');
+    } else {
+      setViewMode('summary');
+    }
+  };
+
+  const handleToggleBedVisibility = async (checked: boolean) => {
+    if (!admission) return;
+    try {
+      await updatePrintOptions.mutateAsync({ id: admission.id, hideBedChargesOnPrint: checked });
+      toast(
+        checked
+          ? 'Bed charges hidden from preview & print (visible only to doctor)'
+          : 'Bed charges visible on preview & print',
+        'info',
+      );
+    } catch (err) {
+      toast(getErrorMessage(err, 'Failed to update bed charge visibility'), 'error');
+    }
+  };
 
   const clinic = {
     doctorName: admission?.attendingDoctor || settings?.doctorName || user?.doctorName || 'Dr. Administrator',
@@ -92,7 +128,12 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
   const totalPaid = ledger.netPaid;
   const balanceDue = ledger.balanceDue;
   const refundDue = ledger.refundDue;
-  const discPercent = subtotal > 0 ? Math.round((discount / subtotal) * 100) : 0;
+
+  // Patient-facing print & preview numbers when Bed / Room charges are doctor-only (hidden on print)
+  const printSubtotal = hideBedCharges ? Math.max(0, subtotal - bedChargesTotal) : subtotal;
+  const printNetPayable = Math.max(0, printSubtotal - discount);
+  const printBalanceDue = hideBedCharges ? Math.max(0, printNetPayable - totalPaid) : balanceDue;
+  const discPercent = printSubtotal > 0 ? Math.round((discount / printSubtotal) * 100) : 0;
 
   // WhatsApp formatted statement share
   const handleWhatsAppSend = () => {
@@ -100,9 +141,11 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
     const docName = clinic.doctorName;
     const patientName = patient.name;
 
-    let dayLogsSummary = `• *Bed / Room Charges* (${stayDays}d @ ₹${dailyBedRate}/d): ₹${bedChargesTotal}`;
+    let dayLogsSummary = hideBedCharges
+      ? ''
+      : `• *Bed / Room Charges* (${stayDays}d @ ₹${dailyBedRate}/d): ₹${bedChargesTotal}`;
     if (admission.dayWiseLogs && admission.dayWiseLogs.length > 0) {
-      dayLogsSummary += '\n' + admission.dayWiseLogs
+      const logsStr = admission.dayWiseLogs
         .map(
           (d) => {
             const procs = d.rounds && d.rounds.length > 0
@@ -117,6 +160,7 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
           }
         )
         .join('\n');
+      dayLogsSummary = dayLogsSummary ? `${dayLogsSummary}\n${logsStr}` : logsStr;
     }
 
     const discountText = discount > 0 ? `• Discount Given: -₹${discount} (${discPercent}% off)\n` : '';
@@ -124,16 +168,13 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
     const refundDueText = refundDue > 0 ? `*Refund Due to Patient:* ₹${refundDue}\n` : '';
 
     const billSection =
-      viewMode !== 'summary'
+      showBillSection
         ? `*IPD BILL & SETTLEMENT SUMMARY*\n*Admission No:* ${admission.admissionNumber}\n*Bed/Room:* ${admission.bedOrRoom}\n*Admitted:* ${new Date(
             admission.admissionDate
           ).toLocaleDateString('en-IN')}\n*Discharged:* ${
             admission.dischargeDate ? new Date(admission.dischargeDate).toLocaleDateString('en-IN') : 'Active'
-          }\n\n*Day-wise Charges:*\n${dayLogsSummary ? dayLogsSummary + '\n' : ''}----------------------------------\n• Subtotal Charges: ₹${subtotal}\n${discountText}*Net Payable:* ₹${Math.max(
-            0,
-            subtotal - discount
-          )}\n*Advance / Payments Received:* ₹${totalReceived}\n${refundText}*Net Paid Against Bill:* ₹${totalPaid}\n${refundDueText}*Balance Due:* ₹${balanceDue}\n*Status:* ${
-            refundDue > 0 ? 'REFUND PENDING' : balanceDue === 0 ? 'SETTLED' : 'DUE PENDING'
+          }\n\n*Day-wise Charges:*\n${dayLogsSummary ? dayLogsSummary + '\n' : ''}----------------------------------\n• Subtotal Charges: ₹${printSubtotal}\n${discountText}*Net Payable:* ₹${printNetPayable}\n*Advance / Payments Received:* ₹${totalReceived}\n${refundText}*Net Paid Against Bill:* ₹${totalPaid}\n${refundDueText}*Balance Due:* ₹${printBalanceDue}\n*Status:* ${
+            refundDue > 0 ? 'REFUND PENDING' : printBalanceDue === 0 ? 'SETTLED' : 'DUE PENDING'
           }\n----------------------------------\n\n`
         : '';
 
@@ -298,6 +339,62 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
           <button className="btn btn-secondary" onClick={handleSharePdf}>
             <Share2 size={15} /> Download PDF
           </button>
+
+          {/* OPD-style visibility checkboxes controlling both Preview & Print */}
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              color: showBillSection ? 'var(--accent)' : 'var(--text-secondary)',
+              cursor: 'pointer',
+              userSelect: 'none',
+              background: showBillSection ? 'rgba(13, 148, 136, 0.12)' : 'var(--surface-1)',
+              padding: '5px 10px',
+              borderRadius: 6,
+              border: `1px solid ${showBillSection ? 'var(--accent)' : 'var(--border)'}`,
+            }}
+            title="Show or hide this bill section on both preview and print"
+          >
+            <input
+              type="checkbox"
+              checked={showBillSection}
+              onChange={(e) => handleToggleBillOnPrint(e.target.checked)}
+              style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+            />
+            <span>Show Bill on Print &amp; Preview</span>
+          </label>
+
+          {showBillSection && (
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                color: hideBedCharges ? 'var(--amber)' : 'var(--text-secondary)',
+                cursor: updatePrintOptions.isPending ? 'wait' : 'pointer',
+                userSelect: 'none',
+                background: hideBedCharges ? 'rgba(245, 158, 11, 0.12)' : 'var(--surface-1)',
+                padding: '5px 10px',
+                borderRadius: 6,
+                border: `1px solid ${hideBedCharges ? 'var(--amber)' : 'var(--border)'}`,
+              }}
+              title="Keep bed charges visible only to the doctor and hide them on print & preview"
+            >
+              <input
+                type="checkbox"
+                checked={hideBedCharges}
+                disabled={updatePrintOptions.isPending}
+                onChange={(e) => handleToggleBedVisibility(e.target.checked)}
+                style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+              />
+              <span>Hide Bed Charges on Print</span>
+            </label>
+          )}
         </div>
 
         <button
@@ -672,31 +769,33 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                       </tr>
                     </thead>
                     <tbody>
-                      {/* Admitted Bed / Room Charge Row */}
-                      <tr
-                        style={{
-                          borderBottom: '1.5px solid #cbd5e1',
-                          background: '#f0fdfa',
-                        }}
-                      >
-                        <td style={{ padding: '8px 10px', fontWeight: 700, textAlign: 'center', color: '#0d9488' }}>
-                          Bed
-                        </td>
-                        <td style={{ padding: '8px 10px', color: '#0f766e', fontSize: '0.8rem', fontWeight: 600 }}>
-                          {stayDays} {stayDays === 1 ? 'day' : 'days'}
-                        </td>
-                        <td style={{ padding: '8px 10px' }}>
-                          <div style={{ fontWeight: 600, color: '#0f766e' }}>
-                            Bed / Room Daily Care: {admission.bedOrRoom}
-                          </div>
-                          <div style={{ fontSize: '0.78rem', color: '#134e4a', marginTop: 2 }}>
-                            {stayDays} {stayDays === 1 ? 'day' : 'days'} stay @ ₹{dailyBedRate}/day
-                          </div>
-                        </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: '#0f766e' }}>
-                          ₹{bedChargesTotal}
-                        </td>
-                      </tr>
+                      {/* Admitted Bed / Room Charge Row (hidden on patient print & preview when doctor marks it doctor-only) */}
+                      {!hideBedCharges && (
+                        <tr
+                          style={{
+                            borderBottom: '1.5px solid #cbd5e1',
+                            background: '#f0fdfa',
+                          }}
+                        >
+                          <td style={{ padding: '8px 10px', fontWeight: 700, textAlign: 'center', color: '#0d9488' }}>
+                            Bed
+                          </td>
+                          <td style={{ padding: '8px 10px', color: '#0f766e', fontSize: '0.8rem', fontWeight: 600 }}>
+                            {stayDays} {stayDays === 1 ? 'day' : 'days'}
+                          </td>
+                          <td style={{ padding: '8px 10px' }}>
+                            <div style={{ fontWeight: 600, color: '#0f766e' }}>
+                              Bed / Room Daily Care: {admission.bedOrRoom}
+                            </div>
+                            <div style={{ fontSize: '0.78rem', color: '#134e4a', marginTop: 2 }}>
+                              {stayDays} {stayDays === 1 ? 'day' : 'days'} stay @ ₹{dailyBedRate}/day
+                            </div>
+                          </td>
+                          <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: '#0f766e' }}>
+                            ₹{bedChargesTotal}
+                          </td>
+                        </tr>
+                      )}
 
                       {admission.dayWiseLogs && admission.dayWiseLogs.length > 0 ? (
                         admission.dayWiseLogs.map((log, idx) => {
@@ -825,7 +924,7 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                   <div style={{ width: '340px', marginLeft: 'auto', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: 12 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem' }}>
                       <span style={{ color: '#475569' }}>Total Running Charges:</span>
-                      <strong style={{ color: '#0f172a' }}>₹{subtotal}</strong>
+                      <strong style={{ color: '#0f172a' }}>₹{printSubtotal}</strong>
                     </div>
 
                     {discount > 0 && (
@@ -848,7 +947,7 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                       }}
                     >
                       <span>Final Net Payable:</span>
-                      <span style={{ color: '#0d9488' }}>₹{Math.max(0, subtotal - discount)}</span>
+                      <span style={{ color: '#0d9488' }}>₹{printNetPayable}</span>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: '0.85rem' }}>
@@ -892,11 +991,11 @@ export default function IpdPrintPage({ params }: { params: Promise<{ id: string 
                           padding: '6px 0',
                           fontSize: '0.92rem',
                           fontWeight: 700,
-                          color: balanceDue > 0 ? '#dc2626' : '#16a34a',
+                          color: printBalanceDue > 0 ? '#dc2626' : '#16a34a',
                         }}
                       >
                         <span>Balance Due:</span>
-                        <span>₹{balanceDue} {balanceDue === 0 ? '(SETTLED)' : ''}</span>
+                        <span>₹{printBalanceDue} {printBalanceDue === 0 ? '(SETTLED)' : ''}</span>
                       </div>
                     )}
                   </div>

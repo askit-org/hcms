@@ -1187,6 +1187,16 @@ export function useIpdMutations() {
       provider.applyIpdDiscount(id, amount, reason),
     onSuccess: (updated, { id }) => refresh(id, updated),
   });
+  const updateBedCharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: { dailyRate: number; customAmount?: number | null; segmentIndex?: number } }) =>
+      provider.updateIpdBedCharge(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const updatePrintOptions = useMutation({
+    mutationFn: ({ id, hideBedChargesOnPrint }: { id: string; hideBedChargesOnPrint: boolean }) =>
+      provider.updateIpdPrintOptions(id, { hideBedChargesOnPrint }),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
   const discharge = useMutation({
     mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
     onSuccess: (updated, { id }) => refresh(id, updated),
@@ -1207,6 +1217,8 @@ export function useIpdMutations() {
     addCharge,
     voidCharge,
     applyDiscount,
+    updateBedCharge,
+    updatePrintOptions,
     discharge,
     deleteAdmission,
   };

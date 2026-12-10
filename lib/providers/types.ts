@@ -401,6 +401,8 @@ export interface IpdBedSegment {
   from: string;
   to?: string | null;
   note?: string | null;
+  customAmount?: number | null;
+  rateOverridden?: boolean;
 }
 
 export interface IpdCharge {
@@ -486,6 +488,7 @@ export interface IpdAdmission {
   payments?: IpdPayment[];
   discountReason?: string | null;
   billId?: string | null;
+  hideBedChargesOnPrint?: boolean;
   ledger?: IpdLedger;
   createdAt: string;
   updatedAt?: string;
@@ -1148,6 +1151,8 @@ export interface DataProvider {
   addIpdCharge(id: string, input: AddIpdChargeInput): Promise<IpdAdmission>;
   voidIpdCharge(id: string, chargeId: string, reason: string): Promise<IpdAdmission>;
   applyIpdDiscount(id: string, amount: number, reason?: string): Promise<IpdAdmission>;
+  updateIpdBedCharge(id: string, input: { dailyRate: number; customAmount?: number | null; segmentIndex?: number }): Promise<IpdAdmission>;
+  updateIpdPrintOptions(id: string, input: { hideBedChargesOnPrint: boolean }): Promise<IpdAdmission>;
   dischargeIpd(id: string, input: DischargeIpdInput): Promise<IpdAdmission>;
   deleteIpdAdmission(id: string): Promise<void>;
 

@@ -25,11 +25,14 @@ import {
   PaymentDrawer,
   AddChargeDrawer,
   DischargeModal,
+  EditBedChargeModal,
   EditChargeModal,
   ConfirmDeleteChargeModal,
 } from './BillingDrawers';
 import { fmtDate, fmtDateTime, inr, ledgerOf } from './format';
-import { useSettings } from '@/lib/hooks/useQueries';
+import { useIpdMutations, useSettings } from '@/lib/hooks/useQueries';
+import { toast } from '@/components/Toast';
+import { getErrorMessage } from '@/lib/utils/error';
 import { useAuth } from '@/lib/hooks/useAuth';
 import type { IpdAdmission, IpdLedgerLine, PrescribedMedicine } from '@/lib/providers/types';
 
@@ -41,17 +44,34 @@ interface Props {
 export default function BillingTab({ admission, canEdit }: Props) {
   const { user } = useAuth();
   const { data: settings } = useSettings();
+  const { updatePrintOptions } = useIpdMutations();
   const ledger = ledgerOf(admission, settings);
   const discharged = admission.status === 'DISCHARGED';
   const editable = canEdit && !discharged;
+  const hideBedChargesOnPrint = Boolean(admission.hideBedChargesOnPrint);
 
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentInitialMethod, setPaymentInitialMethod] = useState<'CASH' | 'UPI'>('CASH');
   const [paymentInitialType, setPaymentInitialType] = useState<'PAYMENT' | 'REFUND' | undefined>(undefined);
   const [chargeOpen, setChargeOpen] = useState(false);
   const [dischargeOpen, setDischargeOpen] = useState(false);
+  const [editBedOpen, setEditBedOpen] = useState(false);
   const [editingLine, setEditingLine] = useState<IpdLedgerLine | null>(null);
   const [deletingLine, setDeletingLine] = useState<IpdLedgerLine | null>(null);
+
+  const handleToggleHideBed = async (checked: boolean) => {
+    try {
+      await updatePrintOptions.mutateAsync({ id: admission.id, hideBedChargesOnPrint: checked });
+      toast(
+        checked
+          ? 'Bed charges hidden on print & preview (visible only to doctor)'
+          : 'Bed charges will be shown on print & preview',
+        'info',
+      );
+    } catch (err) {
+      toast(getErrorMessage(err, 'Failed to update print visibility'), 'error');
+    }
+  };
 
   // Compute procedures count across all rounds
   const procedureItems = useMemo(() => {
@@ -98,7 +118,14 @@ export default function BillingTab({ admission, canEdit }: Props) {
     const refundText = ledger.refunded > 0 ? `*Advance Refunded:* -₹${ledger.refunded}\n` : '';
     const refundDueText = ledger.refundDue > 0 ? `*Excess Deposit to Return:* ₹${ledger.refundDue}\n` : '';
 
-    const message = `*INVOICE / BILL - ${clinicName}*\nDr. ${doctorName}\n----------------------------------\n*Admission No:* #${admission.admissionNumber}\n*Date:* ${new Date().toLocaleDateString('en-IN')}\n*Patient:* ${patientName}\n*Bed / Ward:* ${admission.bedOrRoom} (${ledger.billableDays} days stay)\n\n*Charges:*\n• Room / Bed Care (${ledger.billableDays}d @ ₹${roomDailyRate}/day): ₹${ledger.roomCharges}\n${procText}${extraProcs}----------------------------------\n• Subtotal: ₹${ledger.grossCharges}\n${discountText}*Final Payable Amount:* ₹${ledger.netCharges}\n*Total Received (Advance + Payments):* ₹${ledger.paid}\n${refundText}*Net Paid Against Bill:* ₹${ledger.netPaid}\n${refundDueText}*Balance Due:* ₹${ledger.balanceDue}\n*Status:* ${paymentStatus === 'PAID' ? 'Fully Settled' : paymentStatus === 'PARTIAL' ? 'Partially Paid' : 'Pending Payment'}\n----------------------------------\nThank you for choosing ${clinicName}!`;
+    const bedLineText = hideBedChargesOnPrint
+      ? ''
+      : `• Room / Bed Care (${ledger.billableDays}d @ ₹${roomDailyRate}/day): ₹${ledger.roomCharges}\n`;
+    const effectiveGross = hideBedChargesOnPrint ? Math.max(0, ledger.grossCharges - ledger.roomCharges) : ledger.grossCharges;
+    const effectiveNet = Math.max(0, effectiveGross - disc);
+    const effectiveBalance = Math.max(0, effectiveNet - ledger.netPaid);
+
+    const message = `*INVOICE / BILL - ${clinicName}*\nDr. ${doctorName}\n----------------------------------\n*Admission No:* #${admission.admissionNumber}\n*Date:* ${new Date().toLocaleDateString('en-IN')}\n*Patient:* ${patientName}\n*Bed / Ward:* ${admission.bedOrRoom} (${ledger.billableDays} days stay)\n\n*Charges:*\n${bedLineText}${procText}${extraProcs}----------------------------------\n• Subtotal: ₹${effectiveGross}\n${discountText}*Final Payable Amount:* ₹${effectiveNet}\n*Total Received (Advance + Payments):* ₹${ledger.paid}\n${refundText}*Net Paid Against Bill:* ₹${ledger.netPaid}\n${refundDueText}*Balance Due:* ₹${effectiveBalance}\n*Status:* ${paymentStatus === 'PAID' ? 'Fully Settled' : paymentStatus === 'PARTIAL' ? 'Partially Paid' : 'Pending Payment'}\n----------------------------------\nThank you for choosing ${clinicName}!`;
 
     window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
   };
@@ -409,9 +436,24 @@ export default function BillingTab({ admission, canEdit }: Props) {
           padding: 18,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: '0.88rem' }}>
-          <span style={{ color: 'var(--text-secondary)' }}>
-            Room / Bed Charges ({ledger.billableDays}d @ {inr(roomDailyRate)}/day):
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: '0.88rem', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span>Room / Bed Charges ({ledger.billableDays}d @ {inr(roomDailyRate)}/day):</span>
+            {hideBedChargesOnPrint && (
+              <span
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  color: 'var(--amber)',
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  padding: '1px 6px',
+                  borderRadius: 5,
+                }}
+              >
+                Doctor Only · Hidden on Print
+              </span>
+            )}
           </span>
           <span style={{ fontWeight: 600 }}>{inr(ledger.roomCharges)}</span>
         </div>
@@ -546,6 +588,35 @@ export default function BillingTab({ admission, canEdit }: Props) {
               Detailed breakdown of room stay, bedside visits, nursing, and clinical procedures.
             </div>
           </div>
+
+          {canEdit && (
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.76rem',
+                color: hideBedChargesOnPrint ? 'var(--amber)' : 'var(--text-secondary)',
+                cursor: updatePrintOptions.isPending ? 'wait' : 'pointer',
+                userSelect: 'none',
+                background: hideBedChargesOnPrint ? 'rgba(245, 158, 11, 0.12)' : 'var(--surface-1)',
+                padding: '5px 10px',
+                borderRadius: 6,
+                border: `1px solid ${hideBedChargesOnPrint ? 'var(--amber)' : 'var(--border)'}`,
+                transition: 'all 0.15s ease',
+              }}
+              title="If checked, Bed / Room charges remain visible to the doctor here but are hidden from the printed bill, preview & WhatsApp"
+            >
+              <input
+                type="checkbox"
+                checked={hideBedChargesOnPrint}
+                disabled={updatePrintOptions.isPending}
+                onChange={(e) => handleToggleHideBed(e.target.checked)}
+                style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+              />
+              <span>Hide Bed Charges on Print &amp; Preview</span>
+            </label>
+          )}
         </div>
 
         {/* Ledger Table */}
@@ -581,7 +652,24 @@ export default function BillingTab({ admission, canEdit }: Props) {
                         {line.date ? (isPayment || isRefund ? fmtDateTime(line.date) : fmtDate(line.date)) : '—'}
                       </td>
                       <td style={{ fontWeight: isRoom ? 600 : 400, color: 'var(--text-primary)' }}>
-                        {line.description}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>{line.description}</span>
+                          {isRoom && hideBedChargesOnPrint && (
+                            <span
+                              style={{
+                                fontSize: '0.7rem',
+                                fontWeight: 600,
+                                color: 'var(--amber)',
+                                background: 'rgba(245, 158, 11, 0.12)',
+                                border: '1px solid rgba(245, 158, 11, 0.35)',
+                                padding: '1px 6px',
+                                borderRadius: 5,
+                              }}
+                            >
+                              Doctor Only · Hidden on Print
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <span
@@ -612,7 +700,17 @@ export default function BillingTab({ admission, canEdit }: Props) {
                         {line.credit ? inr(line.credit) : '—'}
                       </td>
                       <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                        {isCharge && canEdit ? (
+                        {isRoom && canEdit ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            title="Edit bed charges for this specific bill"
+                            onClick={() => setEditBedOpen(true)}
+                            style={{ padding: '3px 6px', color: 'var(--text-secondary)' }}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        ) : isCharge && canEdit ? (
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <button
                               type="button"
@@ -796,6 +894,12 @@ export default function BillingTab({ admission, canEdit }: Props) {
       <DischargeModal
         open={dischargeOpen}
         onClose={() => setDischargeOpen(false)}
+        admission={admission}
+      />
+
+      <EditBedChargeModal
+        open={editBedOpen}
+        onClose={() => setEditBedOpen(false)}
         admission={admission}
       />
 

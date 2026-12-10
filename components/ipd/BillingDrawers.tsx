@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   AlertTriangle,
   Banknote,
+  BedDouble,
   Calendar,
   CheckCircle2,
   Clock,
@@ -1976,6 +1977,293 @@ export function ConfirmDeleteChargeModal({
               </button>
             </div>
           </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>,
+    document.body
+  );
+}
+
+// ── EDIT BED / ROOM CHARGES MODAL (PER-ADMISSION / PER-BILL ONLY) ─────────────
+export function EditBedChargeModal({
+  open,
+  onClose,
+  admission,
+}: {
+  open: boolean;
+  onClose: () => void;
+  admission: IpdAdmission;
+}) {
+  const [mounted, setMounted] = useState(false);
+  const { data: settings } = useSettings();
+  const { updateBedCharge } = useIpdMutations();
+  const ledger = ledgerOf(admission, settings);
+
+  const currentDays = Math.max(1, ledger.billableDays || 1);
+  const initialDailyRate = useMemo(() => {
+    const segments = admission.bedHistory || [];
+    const last = segments.length ? segments[segments.length - 1] : undefined;
+    if (last && (last.rateOverridden || (last.customAmount !== undefined && last.customAmount !== null) || Number(last.dailyRate) > 0)) {
+      return Number(last.dailyRate || 0);
+    }
+    return Math.round(ledger.roomCharges / currentDays);
+  }, [admission.bedHistory, ledger.roomCharges, currentDays]);
+
+  const [dailyRateInput, setDailyRateInput] = useState('');
+  const [totalAmountInput, setTotalAmountInput] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      document.body.style.overflow = 'hidden';
+      setDailyRateInput(String(initialDailyRate));
+      setTotalAmountInput(String(ledger.roomCharges));
+      setError('');
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [open, initialDailyRate, ledger.roomCharges]);
+
+  if (!mounted || !open) return null;
+
+  const handleDailyRateChange = (val: string) => {
+    setDailyRateInput(val);
+    setError('');
+    const n = Number(val);
+    if (Number.isFinite(n) && n >= 0) {
+      setTotalAmountInput(String(Math.round(n * currentDays * 100) / 100));
+    }
+  };
+
+  const handleTotalChange = (val: string) => {
+    setTotalAmountInput(val);
+    setError('');
+    const totalNum = Number(val);
+    if (Number.isFinite(totalNum) && totalNum >= 0 && currentDays > 0) {
+      setDailyRateInput(String(Math.round((totalNum / currentDays) * 100) / 100));
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = Number(dailyRateInput);
+    const total = Number(totalAmountInput);
+
+    if (!Number.isFinite(rate) || rate < 0) {
+      return setError('Enter a valid non-negative daily bed rate (0 or more).');
+    }
+    if (!Number.isFinite(total) || total < 0) {
+      return setError('Enter a valid non-negative total bed charge (0 or more).');
+    }
+
+    const expectedTotal = Math.round(rate * currentDays * 100) / 100;
+    const customAmount = Math.abs(total - expectedTotal) > 0.01 ? Math.round(total * 100) / 100 : null;
+
+    try {
+      await updateBedCharge.mutateAsync({
+        id: admission.id,
+        input: {
+          dailyRate: Math.round(rate * 100) / 100,
+          customAmount,
+        },
+      });
+      toast(`Bed charge updated to ${inr(total)} for this bill`, 'success');
+      onClose();
+    } catch (err) {
+      toast(getErrorMessage(err, 'Failed to update bed charge.'), 'error');
+    }
+  };
+
+  const isBusy = updateBedCharge.isPending;
+
+  return createPortal(
+    <AnimatePresence>
+      <div
+        className="modal-backdrop"
+        onClick={() => !isBusy && onClose()}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(15, 23, 42, 0.72)',
+          backdropFilter: 'blur(4px)',
+          WebkitBackdropFilter: 'blur(4px)',
+          zIndex: 9999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 16,
+        }}
+      >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96, y: 12 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.96, y: 12 }}
+          transition={{ duration: 0.16 }}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            width: '100%',
+            maxWidth: 480,
+            background: 'var(--surface-solid)',
+            border: '1px solid var(--border)',
+            borderRadius: 16,
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.45)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid var(--border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              background: 'var(--surface-2)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'rgba(13, 148, 136, 0.14)',
+                  color: 'var(--accent)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <BedDouble size={18} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>
+                  Edit Bed / Room Charges
+                </h3>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  {admission.bedOrRoom} · {currentDays} {currentDays === 1 ? 'day' : 'days'} stay
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isBusy}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                padding: 4,
+                borderRadius: 6,
+              }}
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <form onSubmit={handleSave} style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              style={{
+                fontSize: '0.78rem',
+                color: 'var(--text-secondary)',
+                background: 'rgba(13, 148, 136, 0.08)',
+                border: '1px solid rgba(13, 148, 136, 0.2)',
+                borderRadius: 8,
+                padding: '8px 12px',
+              }}
+            >
+              Applies only to this specific admission &amp; bill (#{admission.admissionNumber}). Default ward rates in Settings remain unchanged.
+            </div>
+
+            <div className={styles.grid2}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" htmlFor="edit-bed-daily" style={{ fontWeight: 600 }}>
+                  Rate per Day (₹)
+                </label>
+                <input
+                  id="edit-bed-daily"
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={dailyRateInput}
+                  onChange={(e) => handleDailyRateChange(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" htmlFor="edit-bed-total" style={{ fontWeight: 600 }}>
+                  Total Bed Charge (₹)
+                </label>
+                <input
+                  id="edit-bed-total"
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={totalAmountInput}
+                  onChange={(e) => handleTotalChange(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => handleTotalChange('0')}
+                style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+              >
+                Waive Bed Charge (₹0)
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => handleDailyRateChange(String(initialDailyRate))}
+                style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+              >
+                Reset Current ({inr(initialDailyRate)}/day)
+              </button>
+            </div>
+
+            {error && (
+              <div className={styles.error} style={{ padding: 8, borderRadius: 6, background: 'rgba(239, 68, 68, 0.1)' }}>
+                {error}
+              </div>
+            )}
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: 10,
+                paddingTop: 12,
+                borderTop: '1px solid var(--border)',
+              }}
+            >
+              <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isBusy}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={isBusy}
+                style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <CheckCircle2 size={16} />
+                <span>{isBusy ? 'Saving…' : 'Update Bed Charge'}</span>
+              </button>
+            </div>
+          </form>
         </motion.div>
       </div>
     </AnimatePresence>,
