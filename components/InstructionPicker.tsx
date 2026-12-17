@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check, Search, Languages } from 'lucide-react';
 import { 
@@ -9,7 +9,7 @@ import {
   InstructionLanguage,
   formatInstructionsText 
 } from '@/lib/medicationInstructions';
-import { motion, AnimatePresence } from 'framer-motion';
+import { usePopoverPosition } from '@/lib/hooks/usePopoverPosition';
 
 interface InstructionPickerProps {
   instructionKeys?: string[];
@@ -51,11 +51,16 @@ export default function InstructionPicker({
   const [selectedLangs, setSelectedLangs] = useState<InstructionLanguage[]>(getInitialLangs);
 
   const [mounted, setMounted] = useState(false);
-  const [popoverCoords, setPopoverCoords] = useState<React.CSSProperties>({});
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const { containerRef, triggerRef, popoverRef } = usePopoverPosition({
+    open,
+    onClose: close,
+    preferredWidth: 350,
+    minSpaceBeforeFlip: 320,
+    maxHeightCap: 440,
+    align: 'right',
+  });
 
   useEffect(() => {
     setMounted(true);
@@ -70,90 +75,6 @@ export default function InstructionPicker({
       });
     }
   }, []);
-
-  const updatePosition = useCallback(() => {
-    if (!triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    const vw = vv?.width ?? window.innerWidth;
-    const vh = vv?.height ?? window.innerHeight;
-    const vOffsetTop = vv?.offsetTop ?? 0;
-    const popoverWidth = Math.min(350, vw - 24);
-    const spaceBelow = vOffsetTop + vh - rect.bottom - 12;
-    const spaceAbove = rect.top - vOffsetTop - 12;
-    const openUpward = spaceBelow < 320 && spaceAbove > spaceBelow;
-    const idealLeft = rect.right - popoverWidth;
-    const left = Math.max(12, Math.min(idealLeft, vw - popoverWidth - 12));
-
-    if (openUpward) {
-      setPopoverCoords({
-        position: 'fixed',
-        bottom: `${window.innerHeight - rect.top + 6}px`,
-        left: `${left}px`,
-        width: `${popoverWidth}px`,
-        maxHeight: `${Math.max(200, Math.min(420, spaceAbove))}px`,
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
-        zIndex: 1000080,
-      });
-    } else {
-      setPopoverCoords({
-        position: 'fixed',
-        top: `${rect.bottom + 6}px`,
-        left: `${left}px`,
-        width: `${popoverWidth}px`,
-        maxHeight: `${Math.max(200, Math.min(440, spaceBelow))}px`,
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
-        zIndex: 1000080,
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    updatePosition();
-
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (
-        containerRef.current?.contains(target) ||
-        popoverRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-
-    const handleReposition = () => updatePosition();
-    const vv = window.visualViewport;
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('touchstart', handleClickOutside, { passive: true });
-    window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('scroll', handleReposition, true);
-    window.addEventListener('resize', handleReposition);
-    vv?.addEventListener('resize', handleReposition);
-    vv?.addEventListener('scroll', handleReposition);
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('scroll', handleReposition, true);
-      window.removeEventListener('resize', handleReposition);
-      vv?.removeEventListener('resize', handleReposition);
-      vv?.removeEventListener('scroll', handleReposition);
-    };
-  }, [open, updatePosition]);
 
   const triggerUpdate = (
     newKeys: string[],
@@ -205,18 +126,23 @@ export default function InstructionPicker({
     triggerUpdate(selectedKeys, val, selectedLangs);
   };
 
-  const formattedPreview = formatInstructionsText(selectedKeys, selectedLangs, customText);
+  const formattedPreview = useMemo(
+    () => formatInstructionsText(selectedKeys, selectedLangs, customText),
+    [selectedKeys, selectedLangs, customText]
+  );
 
-  const filteredEnumKeys = Object.keys(MedicationInstructionLabels).filter((enumKey) => {
-    if (!searchFilter.trim()) return true;
+  const filteredEnumKeys = useMemo(() => {
     const q = searchFilter.toLowerCase().trim();
-    const itemTranslations = MedicationInstructionLabels[enumKey as MedicationInstruction];
-    return (
-      itemTranslations.en.toLowerCase().includes(q) ||
-      itemTranslations.hi.toLowerCase().includes(q) ||
-      itemTranslations.mr.toLowerCase().includes(q)
-    );
-  });
+    if (!q) return Object.keys(MedicationInstructionLabels);
+    return Object.keys(MedicationInstructionLabels).filter((enumKey) => {
+      const itemTranslations = MedicationInstructionLabels[enumKey as MedicationInstruction];
+      return (
+        itemTranslations.en.toLowerCase().includes(q) ||
+        itemTranslations.hi.toLowerCase().includes(q) ||
+        itemTranslations.mr.toLowerCase().includes(q)
+      );
+    });
+  }, [searchFilter]);
 
   return (
     <div style={{ position: 'relative' }} ref={containerRef}>
@@ -224,16 +150,14 @@ export default function InstructionPicker({
         ref={triggerRef}
         type="button"
         className="form-input"
-        onClick={() => {
-          if (!open) updatePosition();
-          setOpen((prev) => !prev);
-        }}
+        onClick={() => setOpen((prev) => !prev)}
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           textAlign: 'left',
           cursor: 'pointer',
+          touchAction: 'manipulation',
           paddingRight: '28px',
           height: 'auto',
           minHeight: '38px',
@@ -247,23 +171,19 @@ export default function InstructionPicker({
         <ChevronDown size={14} style={{ position: 'absolute', right: 10, top: '12px', color: 'var(--text-muted)' }} />
       </button>
 
-      {mounted && createPortal(
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              ref={popoverRef}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              style={{
-                background: 'var(--surface-solid)',
-                border: '1px solid var(--border)',
-                borderRadius: '12px',
-                boxShadow: '0 16px 40px rgba(0,0,0,0.45), 0 0 0 1px var(--border)',
-                padding: '14px',
-                ...popoverCoords,
-              }}
-            >
+      {mounted && open && createPortal(
+        <div
+          ref={popoverRef}
+          className="dose-popover-card"
+          style={{
+            background: 'var(--surface-solid)',
+            border: '1px solid var(--border)',
+            borderRadius: '12px',
+            boxShadow: '0 10px 28px rgba(0,0,0,0.24), 0 0 0 1px var(--border)',
+            padding: '14px',
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
             {/* Language Selector Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid var(--border-light)' }}>
               <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -331,10 +251,10 @@ export default function InstructionPicker({
                         padding: '6px 8px',
                         borderRadius: '6px',
                         cursor: 'pointer',
+                        touchAction: 'manipulation',
                         background: isSelected ? 'var(--accent-glow)' : 'transparent',
                         color: isSelected ? 'var(--accent-light)' : 'var(--text-primary)',
                         fontSize: '0.8rem',
-                        transition: 'all 0.15s ease',
                       }}
                     >
                       <div
@@ -377,9 +297,7 @@ export default function InstructionPicker({
                 style={{ fontSize: '0.8rem', padding: '6px 8px', minHeight: '50px', resize: 'vertical' }}
               />
             </div>
-          </motion.div>
-          )}
-        </AnimatePresence>,
+        </div>,
         document.body
       )}
     </div>
