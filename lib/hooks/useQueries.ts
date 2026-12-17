@@ -134,8 +134,13 @@ export function usePatientMutations() {
       qc.invalidateQueries({ queryKey: keys.patient(id) });
       qc.invalidateQueries({ queryKey: keys.patients() });
       qc.invalidateQueries({ queryKey: keys.visits() });
+      qc.invalidateQueries({ queryKey: keys.patientVisits(id) });
       qc.invalidateQueries({ queryKey: keys.followups() });
       qc.invalidateQueries({ queryKey: keys.dashboard() });
+      qc.invalidateQueries({ queryKey: keys.bills() });
+      qc.invalidateQueries({ queryKey: keys.pendingDues() });
+      qc.invalidateQueries({ queryKey: keys.queue() });
+      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
 
@@ -146,8 +151,12 @@ export function usePatientMutations() {
       qc.invalidateQueries({ queryKey: keys.patient(id) });
       qc.invalidateQueries({ queryKey: keys.patients() });
       qc.invalidateQueries({ queryKey: keys.visits() });
+      qc.invalidateQueries({ queryKey: keys.patientVisits(id) });
       qc.invalidateQueries({ queryKey: keys.followups() });
       qc.invalidateQueries({ queryKey: keys.dashboard() });
+      qc.invalidateQueries({ queryKey: keys.bills() });
+      qc.invalidateQueries({ queryKey: keys.pendingDues() });
+      qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
 
@@ -249,6 +258,7 @@ export function useVisitMutations() {
       qc.invalidateQueries({ queryKey: keys.pendingDues() });
       qc.invalidateQueries({ queryKey: keys.bills() });
       qc.invalidateQueries({ queryKey: keys.billForVisit(String(id)) });
+      qc.invalidateQueries({ queryKey: keys.queue() });
       qc.invalidateQueries({ queryKey: ['hcms', 'ipd'] });
     },
   });
@@ -513,7 +523,12 @@ export function useSettingsMutations() {
 
   const update = useMutation({
     mutationFn: (settings: Partial<ClinicSettings>) => provider.updateSettings(settings),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.settings() }),
+    onSuccess: (updated) => {
+      if (updated) {
+        qc.setQueryData(keys.settings(), updated);
+      }
+      qc.invalidateQueries({ queryKey: keys.settings() });
+    },
   });
 
   return { update };
@@ -1130,6 +1145,7 @@ export function useIpdMutations() {
     qc.invalidateQueries({ queryKey: keys.visits() });
     qc.invalidateQueries({ queryKey: keys.dashboard() });
     qc.invalidateQueries({ queryKey: keys.bills() });
+    qc.invalidateQueries({ queryKey: keys.pendingDues() });
   };
 
   const createAdmission = useMutation({
@@ -1176,6 +1192,16 @@ export function useIpdMutations() {
       provider.applyIpdDiscount(id, amount, reason),
     onSuccess: (updated, { id }) => refresh(id, updated),
   });
+  const updateBedCharge = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: { dailyRate: number; customAmount?: number | null; segmentIndex?: number } }) =>
+      provider.updateIpdBedCharge(id, input),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
+  const updatePrintOptions = useMutation({
+    mutationFn: ({ id, hideBedChargesOnPrint }: { id: string; hideBedChargesOnPrint: boolean }) =>
+      provider.updateIpdPrintOptions(id, { hideBedChargesOnPrint }),
+    onSuccess: (updated, { id }) => refresh(id, updated),
+  });
   const discharge = useMutation({
     mutationFn: ({ id, input }: { id: string; input: DischargeIpdInput }) => provider.dischargeIpd(id, input),
     onSuccess: (updated, { id }) => refresh(id, updated),
@@ -1196,6 +1222,8 @@ export function useIpdMutations() {
     addCharge,
     voidCharge,
     applyDiscount,
+    updateBedCharge,
+    updatePrintOptions,
     discharge,
     deleteAdmission,
   };

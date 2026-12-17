@@ -22,10 +22,11 @@ import { getErrorMessage } from '@/lib/utils/error';
 interface SettingsIpdRoomsProps {
   onSaved?: () => void;
   isModal?: boolean;
-  onDirtyChange?: (isDirty: boolean, saveFn: () => Promise<void>) => void;
+  hideSaveButtons?: boolean;
+  onDirtyChange?: (isDirty: boolean, saveFn: () => Promise<void>, discardFn?: () => void) => void;
 }
 
-export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChange }: SettingsIpdRoomsProps) {
+export default function SettingsIpdRooms({ onSaved, isModal = false, hideSaveButtons = false, onDirtyChange }: SettingsIpdRoomsProps) {
   const { data: clinicSettings, isLoading } = useSettings();
   const { update: updateSettings } = useSettingsMutations();
 
@@ -47,12 +48,19 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
   const [manualBedsList, setManualBedsList] = useState<string[]>([]);
   const [singleManualBedInput, setSingleManualBedInput] = useState('');
 
-  // Sync state with settings on load
+  const lastSyncedSnapshotRef = useRef<string>('__INIT__');
+
+  // Sync state with settings on load or when server snapshot updates while clean
   useEffect(() => {
-    if (clinicSettings?.ipdRooms && Array.isArray(clinicSettings.ipdRooms)) {
-      setRooms(JSON.parse(JSON.stringify(clinicSettings.ipdRooms)));
-    } else {
-      setRooms([]);
+    const incoming = Array.isArray(clinicSettings?.ipdRooms) ? clinicSettings.ipdRooms : [];
+    const incomingStr = JSON.stringify(incoming);
+    if (incomingStr !== lastSyncedSnapshotRef.current) {
+      const currentStr = JSON.stringify(roomsRef.current);
+      // Only overwrite local edits if this is initial load or local matches previous server snapshot
+      if (lastSyncedSnapshotRef.current === '__INIT__' || currentStr === lastSyncedSnapshotRef.current) {
+        setRooms(JSON.parse(incomingStr));
+      }
+      lastSyncedSnapshotRef.current = incomingStr;
     }
   }, [clinicSettings?.ipdRooms]);
 
@@ -84,9 +92,19 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
   const saveRoomsRef = useRef(saveRooms);
   saveRoomsRef.current = saveRooms;
 
+  const discardRooms = () => {
+    if (clinicSettings?.ipdRooms && Array.isArray(clinicSettings.ipdRooms)) {
+      setRooms(JSON.parse(JSON.stringify(clinicSettings.ipdRooms)));
+    } else {
+      setRooms([]);
+    }
+  };
+  const discardRoomsRef = useRef(discardRooms);
+  discardRoomsRef.current = discardRooms;
+
   useEffect(() => {
     if (onDirtyChange) {
-      onDirtyChange(isDirty, () => saveRoomsRef.current());
+      onDirtyChange(isDirty, () => saveRoomsRef.current(), () => discardRoomsRef.current());
     }
   }, [isDirty, onDirtyChange]);
 
@@ -337,16 +355,18 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
             {showAddForm ? 'Close Form' : '+ Add Real Ward / Room'}
           </button>
 
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={handleSaveAll}
-            disabled={isSaving}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Save size={14} />
-            {isSaving ? 'Saving...' : 'Save Changes'}
-          </button>
+          {!hideSaveButtons && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleSaveAll}
+              disabled={isSaving}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Save size={14} />
+              {isSaving ? 'Saving...' : 'Save Changes'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -897,19 +917,23 @@ export default function SettingsIpdRooms({ onSaved, isModal = false, onDirtyChan
             </button>
           )}
           <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Changes are saved directly to your clinic database.
+            {hideSaveButtons
+              ? 'Use Save Changes at the top to persist room & bed edits.'
+              : 'Changes are saved directly to your clinic database.'}
           </span>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={handleSaveAll}
-          disabled={isSaving}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-        >
-          <Save size={15} />
-          {isSaving ? 'Saving Changes...' : 'Save Rooms & Beds'}
-        </button>
+        {!hideSaveButtons && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleSaveAll}
+            disabled={isSaving}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <Save size={15} />
+            {isSaving ? 'Saving Changes...' : 'Save Rooms & Beds'}
+          </button>
+        )}
       </div>
     </div>
   );

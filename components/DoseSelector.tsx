@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Sunrise,
@@ -15,9 +15,9 @@ import {
   CheckCircle2,
   Droplets,
   RotateCcw,
-  Edit3,
 } from 'lucide-react';
 import { parseDoseToWords } from '@/lib/medicationInstructions';
+import { usePopoverPosition } from '@/lib/hooks/usePopoverPosition';
 
 interface DoseSelectorProps {
   value: string;
@@ -198,6 +198,15 @@ function buildDosageString(amount: string, dosageType: string, pattern: string):
   return unit;
 }
 
+const SPECIAL_PRESETS = [
+  { label: 'As needed (SOS)', value: 'As needed (SOS)', icon: <Zap size={14} />, badge: 'SOS' },
+  { label: 'Apply 2x daily', value: 'Apply 2x daily', icon: <Sparkles size={14} />, badge: 'Topical' },
+  { label: '1 per week (Weekly)', value: '1 per week', icon: <Calendar size={14} />, badge: 'Weekly' },
+  { label: '2 per week (Twice weekly)', value: '2 per week', icon: <Calendar size={14} />, badge: 'Weekly' },
+  { label: '1 per month (Monthly)', value: '1 per month', icon: <Calendar size={14} />, badge: 'Monthly' },
+  { label: 'STAT (Immediately)', value: 'STAT', icon: <Zap size={14} />, badge: 'Urgent' },
+] as const;
+
 export default function DoseSelector({
   value,
   onChange,
@@ -207,16 +216,25 @@ export default function DoseSelector({
 }: DoseSelectorProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [popoverCoords, setPopoverCoords] = useState<React.CSSProperties>({});
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const { amount: parsedAmount, dosageType: parsedType, pattern: currentPattern, isSpecial } = extractDosageComponents(value);
+  const close = useCallback(() => setOpen(false), []);
+  const { containerRef, triggerRef, popoverRef } = usePopoverPosition({
+    open,
+    onClose: close,
+    preferredWidth: 340,
+    minSpaceBeforeFlip: 340,
+    maxHeightCap: 500,
+    align: 'left',
+  });
+
+  const { amount: parsedAmount, dosageType: parsedType, pattern: currentPattern, isSpecial } = useMemo(
+    () => extractDosageComponents(value),
+    [value]
+  );
 
   const [amount, setAmount] = useState(parsedAmount);
   const [dosageType, setDosageType] = useState(parsedType);
@@ -231,90 +249,8 @@ export default function DoseSelector({
   const afternoonVal = parts[1] || '0';
   const nightVal = parts[2] || '0';
 
-  const doseWords = parseDoseToWords(value);
+  const doseWords = useMemo(() => parseDoseToWords(value), [value]);
   const displayText = doseWords.en || value;
-
-  const updatePosition = useCallback(() => {
-    if (!triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    const vw = vv?.width ?? window.innerWidth;
-    const vh = vv?.height ?? window.innerHeight;
-    const vOffsetTop = vv?.offsetTop ?? 0;
-    const popoverWidth = Math.min(340, vw - 24);
-    const spaceBelow = vOffsetTop + vh - rect.bottom - 12;
-    const spaceAbove = rect.top - vOffsetTop - 12;
-    const openUpward = spaceBelow < 340 && spaceAbove > spaceBelow;
-    const left = Math.max(12, Math.min(rect.left, vw - popoverWidth - 12));
-
-    if (openUpward) {
-      setPopoverCoords({
-        position: 'fixed',
-        bottom: `${window.innerHeight - rect.top + 6}px`,
-        left: `${left}px`,
-        width: `${popoverWidth}px`,
-        maxHeight: `${Math.max(200, Math.min(480, spaceAbove))}px`,
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
-        zIndex: 1000080,
-      });
-    } else {
-      setPopoverCoords({
-        position: 'fixed',
-        top: `${rect.bottom + 6}px`,
-        left: `${left}px`,
-        width: `${popoverWidth}px`,
-        maxHeight: `${Math.max(200, Math.min(500, spaceBelow))}px`,
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
-        zIndex: 1000080,
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    updatePosition();
-
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (
-        containerRef.current?.contains(target) ||
-        popoverRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-
-    const handleReposition = () => updatePosition();
-    const vv = window.visualViewport;
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('touchstart', handleClickOutside, { passive: true });
-    window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('scroll', handleReposition, true);
-    window.addEventListener('resize', handleReposition);
-    vv?.addEventListener('resize', handleReposition);
-    vv?.addEventListener('scroll', handleReposition);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('scroll', handleReposition, true);
-      window.removeEventListener('resize', handleReposition);
-      vv?.removeEventListener('resize', handleReposition);
-      vv?.removeEventListener('scroll', handleReposition);
-    };
-  }, [open, updatePosition]);
 
   const cycleValue = (currentVal: string): string => {
     const idx = CYCLE_VALUES.indexOf(currentVal);
@@ -371,15 +307,6 @@ export default function DoseSelector({
     return `${val} Dose`;
   };
 
-  const specialPresets = [
-    { label: 'As needed (SOS)', value: 'As needed (SOS)', icon: <Zap size={14} />, badge: 'SOS' },
-    { label: 'Apply 2x daily', value: 'Apply 2x daily', icon: <Sparkles size={14} />, badge: 'Topical' },
-    { label: '1 per week (Weekly)', value: '1 per week', icon: <Calendar size={14} />, badge: 'Weekly' },
-    { label: '2 per week (Twice weekly)', value: '2 per week', icon: <Calendar size={14} />, badge: 'Weekly' },
-    { label: '1 per month (Monthly)', value: '1 per month', icon: <Calendar size={14} />, badge: 'Monthly' },
-    { label: 'STAT (Immediately)', value: 'STAT', icon: <Zap size={14} />, badge: 'Urgent' },
-  ];
-
   const hasDosageUnit = Boolean(amount || dosageType);
 
   return (
@@ -392,10 +319,7 @@ export default function DoseSelector({
         ref={triggerRef}
         type="button"
         className={className}
-        onClick={() => {
-          if (!open) updatePosition();
-          setOpen((prev) => !prev);
-        }}
+        onClick={() => setOpen((prev) => !prev)}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -403,6 +327,7 @@ export default function DoseSelector({
           width: '100%',
           textAlign: 'left',
           cursor: 'pointer',
+          touchAction: 'manipulation',
           background: 'var(--surface-1)',
           border: open ? '1px solid var(--accent)' : '1px solid var(--border)',
           borderRadius: '8px',
@@ -412,7 +337,7 @@ export default function DoseSelector({
           fontWeight: value && value !== '0-0-0' ? 600 : 400,
           minHeight: '38px',
           boxShadow: open ? '0 0 0 3px var(--accent-glow)' : 'none',
-          transition: 'all 0.15s ease',
+          transition: 'border-color 0.08s ease, box-shadow 0.08s ease',
         }}
       >
         <span
@@ -454,7 +379,7 @@ export default function DoseSelector({
         />
       </button>
 
-      {/* Main Glassmorphic Popover Card (Portaled above cards & drawers) */}
+      {/* Main Popover Card (Portaled above cards & drawers) */}
       {mounted && open && createPortal(
         <div
           ref={popoverRef}
@@ -467,12 +392,10 @@ export default function DoseSelector({
             display: 'flex',
             flexDirection: 'column',
             gap: '12px',
-            boxShadow: 'var(--modal-shadow), 0 20px 50px rgba(0,0,0,0.6)',
+            boxShadow: '0 10px 28px rgba(0,0,0,0.24)',
             boxSizing: 'border-box',
             color: 'var(--text-primary)',
-            backdropFilter: 'blur(24px)',
-            WebkitBackdropFilter: 'blur(24px)',
-            ...popoverCoords,
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {/* SECTION 1 (TOP): Daily Slots Frequency Grid */}
@@ -506,7 +429,7 @@ export default function DoseSelector({
                       background: active ? 'var(--accent-glow)' : 'var(--surface-2)',
                       color: active ? 'var(--accent-light)' : 'var(--text-secondary)',
                       cursor: 'pointer',
-                      transition: 'all 0.15s ease',
+                      touchAction: 'manipulation',
                       userSelect: 'none',
                     }}
                   >
@@ -538,7 +461,7 @@ export default function DoseSelector({
               SOS & Special Types
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
-              {specialPresets.map((preset) => {
+              {SPECIAL_PRESETS.map((preset) => {
                 const isSelected = value === preset.value;
                 return (
                   <div
@@ -556,7 +479,7 @@ export default function DoseSelector({
                       fontSize: '0.72rem',
                       fontWeight: isSelected ? 600 : 500,
                       cursor: 'pointer',
-                      transition: 'all 0.12s ease',
+                      touchAction: 'manipulation',
                       userSelect: 'none',
                     }}
                   >
@@ -649,7 +572,7 @@ export default function DoseSelector({
                       background: isSelected ? 'var(--accent)' : 'var(--surface-2)',
                       color: isSelected ? '#ffffff' : 'var(--text-secondary)',
                       cursor: 'pointer',
-                      transition: 'all 0.12s ease',
+                      touchAction: 'manipulation',
                     }}
                   >
                     {t}

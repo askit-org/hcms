@@ -144,11 +144,20 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
   }
   const billableDays = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
 
-  // Calculate bed daily rate
+  // Calculate bed daily rate & custom total if overridden for this admission
   const segments = admission.bedHistory || [];
-  const recordedSegmentRate = segments.length ? Number(segments[segments.length - 1].dailyRate) : 0;
-  const dailyBedRate = recordedSegmentRate > 0 ? recordedSegmentRate : getBedDailyRate(admission.bedOrRoom, settings?.ipdRooms);
-  const roomCharges = billableDays * dailyBedRate;
+  const lastSeg = segments.length ? segments[segments.length - 1] : undefined;
+  const hasExplicitRate = Boolean(
+    lastSeg &&
+      (lastSeg.rateOverridden ||
+        (lastSeg.customAmount !== undefined && lastSeg.customAmount !== null) ||
+        Number(lastSeg.dailyRate) > 0),
+  );
+  const dailyBedRate = hasExplicitRate
+    ? Number(lastSeg!.dailyRate || 0)
+    : getBedDailyRate(admission.bedOrRoom, settings?.ipdRooms);
+  const hasCustomAmount = lastSeg?.customAmount !== undefined && lastSeg?.customAmount !== null;
+  const roomCharges = hasCustomAmount ? Number(lastSeg!.customAmount) : billableDays * dailyBedRate;
 
   // Collect itemized lines
   const lines: IpdLedgerLine[] = [];
@@ -159,7 +168,12 @@ export function ledgerOf(admission: IpdAdmission, settings?: ClinicSettings | nu
     date: admission.admissionDate,
     kind: 'ROOM',
     category: 'ROOM',
-    description: `Bed / Room Care: ${admission.bedOrRoom} (${billableDays} ${billableDays === 1 ? 'day' : 'days'} @ ${inr(dailyBedRate)}/day)`,
+    description:
+      hasCustomAmount && roomCharges !== billableDays * dailyBedRate
+        ? `Bed / Room Care: ${admission.bedOrRoom} (${billableDays} ${billableDays === 1 ? 'day' : 'days'} · custom ${inr(roomCharges)})`
+        : `Bed / Room Care: ${admission.bedOrRoom} (${billableDays} ${billableDays === 1 ? 'day' : 'days'} @ ${inr(dailyBedRate)}/day)`,
+    quantity: billableDays,
+    unitPrice: billableDays > 0 ? Math.round((roomCharges / billableDays) * 100) / 100 : dailyBedRate,
     debit: roomCharges,
     credit: 0,
   });

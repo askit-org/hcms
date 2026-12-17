@@ -538,6 +538,12 @@ export const ApiDataProvider: DataProvider = {
   async applyIpdDiscount(id: string, amount: number, reason?: string): Promise<IpdAdmission> {
     return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/discount`, { amount, reason }).then((r) => extract<IpdAdmission>(r));
   },
+  async updateIpdBedCharge(id: string, input: { dailyRate: number; customAmount?: number | null; segmentIndex?: number }): Promise<IpdAdmission> {
+    return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/bed-charge`, input).then((r) => extract<IpdAdmission>(r));
+  },
+  async updateIpdPrintOptions(id: string, input: { hideBedChargesOnPrint: boolean }): Promise<IpdAdmission> {
+    return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/print-options`, input).then((r) => extract<IpdAdmission>(r));
+  },
   async dischargeIpd(id: string, input: DischargeIpdInput): Promise<IpdAdmission> {
     return api.put<IpdAdmission>(`/ipd/${encodeURIComponent(id)}/discharge`, input).then((r) => extract<IpdAdmission>(r));
   },

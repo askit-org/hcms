@@ -13,11 +13,11 @@ export default function PageTransition({
     <motion.div
       className={className}
       style={style}
-      initial={{ opacity: 0, y: 15 }}
+      initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -15 }}
+      exit={{ opacity: 0, y: -6 }}
       transition={{ 
-        duration: 0.3,
+        duration: 0.12,
         ease: "easeOut"
       }}
     >

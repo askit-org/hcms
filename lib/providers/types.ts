@@ -345,6 +345,18 @@ export interface IpdVitals {
   sugar?: string;
 }
 
+export interface IpdInjectionFluidItem {
+  id: string;
+  kind: 'INJECTION' | 'IV_FLUID';
+  name: string;
+  doseOrVolume?: string;
+  route?: 'IV' | 'IM' | 'SC' | 'IV_INFUSION';
+  frequencyOrRate?: string;
+  administeredAt?: string;
+  administeredBy?: string;
+  notes?: string;
+}
+
 export interface IpdDoctorRound {
   id: string;
   time: string;
@@ -354,6 +366,7 @@ export interface IpdDoctorRound {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: IpdProcedureItem[];
   charges?: number;
@@ -368,6 +381,7 @@ export interface IpdDayLog {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: IpdProcedureItem[];
   dailyCharges: number;
@@ -401,6 +415,8 @@ export interface IpdBedSegment {
   from: string;
   to?: string | null;
   note?: string | null;
+  customAmount?: number | null;
+  rateOverridden?: boolean;
 }
 
 export interface IpdCharge {
@@ -486,6 +502,7 @@ export interface IpdAdmission {
   payments?: IpdPayment[];
   discountReason?: string | null;
   billId?: string | null;
+  hideBedChargesOnPrint?: boolean;
   ledger?: IpdLedger;
   createdAt: string;
   updatedAt?: string;
@@ -532,6 +549,7 @@ export interface AddIpdDayLogInput {
   nursingNotes?: string;
   vitals?: IpdVitals;
   medications?: IpdMedicationItem[];
+  injectionsAndFluids?: IpdInjectionFluidItem[];
   medicinesAdministered?: string;
   procedures?: Array<{ name: string; quantity?: number; unitPrice?: number; totalPrice?: number }>;
   dailyCharges?: number;
@@ -1148,6 +1166,8 @@ export interface DataProvider {
   addIpdCharge(id: string, input: AddIpdChargeInput): Promise<IpdAdmission>;
   voidIpdCharge(id: string, chargeId: string, reason: string): Promise<IpdAdmission>;
   applyIpdDiscount(id: string, amount: number, reason?: string): Promise<IpdAdmission>;
+  updateIpdBedCharge(id: string, input: { dailyRate: number; customAmount?: number | null; segmentIndex?: number }): Promise<IpdAdmission>;
+  updateIpdPrintOptions(id: string, input: { hideBedChargesOnPrint: boolean }): Promise<IpdAdmission>;
   dischargeIpd(id: string, input: DischargeIpdInput): Promise<IpdAdmission>;
   deleteIpdAdmission(id: string): Promise<void>;
 
