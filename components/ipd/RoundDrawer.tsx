@@ -119,7 +119,7 @@ function defaultRoundType() {
 
 export default function RoundDrawer({ open, onClose, admission, dateKey, round, onSaved }: Props) {
   const { user } = useAuth();
-  const { addDayLog, updateDayLog } = useIpdMutations();
+  const { addDayLog, updateDayLog, deleteDayLog } = useIpdMutations();
   const { data: settings } = useSettings();
   const { data: inventory = [] } = useMedicines();
   const { create: createMedMut } = useMedicineMutations();
@@ -588,12 +588,48 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
       createdAt: round?.createdAt || new Date().toISOString(),
     };
 
+    const originalDate = dateKey < admissionDay ? admissionDay : dateKey;
+    const isMovingDate = Boolean(round && originalDate !== date);
     const existingLog = dayLogForDate(admission, date);
 
     try {
+      if (isMovingDate && round) {
+        const oldLog = dayLogForDate(admission, originalDate);
+        if (oldLog) {
+          const remainingOld = getDayRounds(oldLog).filter((r) => r.id !== round.id);
+          if (remainingOld.length === 0) {
+            await deleteDayLog.mutateAsync({
+              id: admission.id,
+              dayNumber: oldLog.dayNumber,
+            });
+          } else {
+            const oldProcedures = remainingOld.flatMap((r) => r.procedures || []);
+            const oldCharges = remainingOld.reduce((sum, r) => sum + (Number(r.charges) || 0), 0);
+            const latestOld = remainingOld[remainingOld.length - 1];
+            await updateDayLog.mutateAsync({
+              id: admission.id,
+              dayNumber: oldLog.dayNumber,
+              input: {
+                date: oldLog.date || originalDate,
+                doctorNotes: latestOld?.doctorNotes,
+                nursingNotes: latestOld?.nursingNotes,
+                dietNotes: latestOld?.dietNotes,
+                vitals: latestOld?.vitals,
+                medications: latestOld?.medications,
+                injectionsAndFluids: remainingOld.flatMap((r) => r.injectionsAndFluids || []),
+                medicinesAdministered: latestOld?.medicinesAdministered,
+                procedures: oldProcedures,
+                dailyCharges: oldCharges,
+                rounds: remainingOld,
+              },
+            });
+          }
+        }
+      }
+
       if (existingLog) {
         const currentRounds = getDayRounds(existingLog);
-        const updatedRounds = round
+        const updatedRounds = round && !isMovingDate
           ? currentRounds.map((r) => (r.id === round.id ? roundEntry : r))
           : [...currentRounds, roundEntry];
         updatedRounds.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
@@ -666,7 +702,7 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
     }
   };
 
-  const isBusy = addDayLog.isPending || updateDayLog.isPending;
+  const isBusy = addDayLog.isPending || updateDayLog.isPending || deleteDayLog.isPending;
 
   return (
     <Drawer
@@ -762,17 +798,25 @@ export default function RoundDrawer({ open, onClose, admission, dateKey, round, 
         {/* Date Quick Shortcuts */}
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Quick Date:</span>
-          <button
-            type="button"
-            className={`btn btn-xs ${date === todayKey ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => setDate(todayKey)}
-          >
-            Today ({todayKey})
-          </button>
+          {todayKey >= admissionDay && (
+            <button
+              type="button"
+              className={`btn btn-xs ${date === todayKey ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => {
+                setDate(todayKey);
+                setError('');
+              }}
+            >
+              Today ({todayKey})
+            </button>
+          )}
           <button
             type="button"
             className={`btn btn-xs ${date === admissionDay ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => setDate(admissionDay)}
+            onClick={() => {
+              setDate(admissionDay);
+              setError('');
+            }}
           >
             Admission Day ({admissionDay})
           </button>

@@ -38,6 +38,9 @@ export function fmtDateTime(value?: string | Date | null): string {
 
 /** Local calendar date (YYYY-MM-DD) of a timestamp. */
 export function localDateKey(value: string | Date = new Date()): string {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value;
+  }
   const d = new Date(value);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -411,7 +414,7 @@ export function bedMatches(bedOrRoom: string, option: BedOption): boolean {
 }
 
 export function dayLogForDate(admission: IpdAdmission, dateKey: string): IpdDayLog | undefined {
-  return (admission.dayWiseLogs || []).find((l) => (l.date || '').slice(0, 10) === dateKey);
+  return (admission.dayWiseLogs || []).find((l) => (l.date ? localDateKey(l.date) === dateKey : false));
 }
 
 export function hasTodayNote(admission: IpdAdmission): boolean {

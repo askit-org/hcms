@@ -123,7 +123,7 @@ function Workspace({ id }: { id: string }) {
                 fontWeight: 700,
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
+                gap: 6,
               }}
             >
               <Bed size={13} /> Bed: {admission.bedOrRoom}
@@ -131,19 +131,24 @@ function Workspace({ id }: { id: string }) {
                 <button
                   type="button"
                   style={{
-                    background: 'none',
-                    border: 'none',
+                    background: 'rgba(13, 148, 136, 0.16)',
+                    border: '1px solid rgba(13, 148, 136, 0.35)',
+                    borderRadius: 4,
                     color: 'var(--accent)',
                     cursor: 'pointer',
-                    padding: '0 2px',
-                    marginLeft: 4,
+                    padding: '1px 6px',
+                    marginLeft: 2,
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
                     display: 'inline-flex',
                     alignItems: 'center',
+                    gap: 4,
                   }}
                   onClick={() => setShowTransfer(true)}
                   title="Transfer patient to another bed or room"
                 >
-                  <ArrowRightLeft size={12} />
+                  <ArrowRightLeft size={11} />
+                  <span>Change Bed</span>
                 </button>
               )}
             </span>
