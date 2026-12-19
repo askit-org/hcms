@@ -264,9 +264,10 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => setSelected(today)}
+                  title={`Jump to Today (${fmtDate(today)})`}
                   style={{ fontSize: "0.72rem", padding: "2px 6px" }}
                 >
-                  Today
+                  ↳ Today
                 </button>
               )}
               {selected !== admissionDay && (
@@ -274,9 +275,10 @@ export default function VisitsTab({ admission, canEdit, autoAdd }: Props) {
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => setSelected(admissionDay)}
+                  title={`Jump to Day 1 (${fmtDate(admissionDay)})`}
                   style={{ fontSize: "0.72rem", padding: "2px 6px" }}
                 >
-                  Day 1
+                  ↳ Day 1
                 </button>
               )}
             </div>
